@@ -467,9 +467,9 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             int activePaths = num_paths;
             if (activePaths > 0)
             {
-                dim3 numBlocks = (activePaths + blockSize1d - 1) / blockSize1d;
+                dim3 numblocksCompaction = (activePaths + blockSize1d - 1) / blockSize1d;
 
-                kernIdentifyAlive << <numBlocks, blockSize1d >> > (activePaths, dev_bools, dev_paths);
+                kernIdentifyAlive << <numblocksCompaction, blockSize1d >> > (activePaths, dev_bools, dev_paths);
                 cudaDeviceSynchronize();
                 checkCUDAError("identify alive paths");
 
@@ -482,7 +482,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
                 cudaMemcpy(&lastBool, dev_bools + (activePaths - 1), sizeof(int), cudaMemcpyDeviceToHost);
                 int aliveCount = count + lastBool;
 
-                kernScatter << <numBlocks, blockSize1d >> > (
+                kernScatter << <numblocksCompaction, blockSize1d >> > (
                     activePaths,
                     dev_paths_temp,
                     dev_paths,
@@ -491,7 +491,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
                     aliveCount
                     );
                 cudaDeviceSynchronize();
-                checkCUDAError("scatter compacted paths");
+                checkCUDAError("kernScatter");
 
                 int tailCount = pixelcount - activePaths;
                 if (tailCount > 0)
@@ -502,7 +502,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
                         tailCount * sizeof(PathSegment),
                         cudaMemcpyDeviceToDevice
                     );
-                    checkCUDAError("copy compacted tail");
+                    checkCUDAError("copy finished tail to dev_paths_temp");
                 }
 
                 std::swap(dev_paths, dev_paths_temp);
