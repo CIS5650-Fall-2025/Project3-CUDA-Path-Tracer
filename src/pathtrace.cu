@@ -89,9 +89,6 @@ static int* dev_bools = NULL;
 static int* dev_indices = NULL;
 static PathSegment* dev_paths_temp = NULL;
 
-//for pathsegment size
-static int samplePerPixel = 2;
-
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
     guiData = imGuiData;
@@ -107,7 +104,7 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_image, pixelcount * sizeof(glm::vec3));
     cudaMemset(dev_image, 0, pixelcount * sizeof(glm::vec3));
 
-    cudaMalloc(&dev_paths, pixelcount * samplePerPixel * sizeof(PathSegment));
+    cudaMalloc(&dev_paths, pixelcount * sizeof(PathSegment));
 
     cudaMalloc(&dev_geoms, scene->geoms.size() * sizeof(Geom));
     cudaMemcpy(dev_geoms, scene->geoms.data(), scene->geoms.size() * sizeof(Geom), cudaMemcpyHostToDevice);
@@ -115,15 +112,15 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_materials, scene->materials.size() * sizeof(Material));
     cudaMemcpy(dev_materials, scene->materials.data(), scene->materials.size() * sizeof(Material), cudaMemcpyHostToDevice);
 
-    cudaMalloc(&dev_intersections, pixelcount * samplePerPixel * sizeof(ShadeableIntersection));
-    cudaMemset(dev_intersections, 0, pixelcount * samplePerPixel * sizeof(ShadeableIntersection));
+    cudaMalloc(&dev_intersections, pixelcount * sizeof(ShadeableIntersection));
+    cudaMemset(dev_intersections, 0, pixelcount * sizeof(ShadeableIntersection));
 
     // TODO: initialize any extra device memeory you need
-    cudaMalloc(&dev_bools, pixelcount * samplePerPixel * sizeof(int));
+    cudaMalloc(&dev_bools, pixelcount * sizeof(int));
 
-    cudaMalloc(&dev_indices, pixelcount * samplePerPixel * sizeof(int));
+    cudaMalloc(&dev_indices, pixelcount * sizeof(int));
 
-    cudaMalloc(&dev_paths_temp, pixelcount * samplePerPixel * sizeof(PathSegment));
+    cudaMalloc(&dev_paths_temp, pixelcount * sizeof(PathSegment));
 
     checkCUDAError("pathtraceInit");
 }
@@ -150,28 +147,26 @@ void pathtraceFree()
 * motion blur - jitter rays "in time"
 * lens effect - jitter ray origin positions based on a lens
 */
-__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments, int samplePerPixel)
+__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments)
 {
     int x = (blockIdx.x * blockDim.x) + threadIdx.x;
     int y = (blockIdx.y * blockDim.y) + threadIdx.y;
 
     if (x < cam.resolution.x && y < cam.resolution.y) {
-        for (int i = 0; i < samplePerPixel; ++i) {
-            int index = x + (y * cam.resolution.x);
-            PathSegment& segment = pathSegments[index * samplePerPixel +i];
+        int index = x + (y * cam.resolution.x);
+        PathSegment& segment = pathSegments[index];
 
-            segment.ray.origin = cam.position;
-            segment.color = glm::vec3(1.0f, 1.0f, 1.0f);
+        segment.ray.origin = cam.position;
+        segment.color = glm::vec3(1.0f, 1.0f, 1.0f);
 
-            // TODO: implement antialiasing by jittering the ray
-            segment.ray.direction = glm::normalize(cam.view
-                - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f)
-                - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f)
-            );
+        // TODO: implement antialiasing by jittering the ray
+        segment.ray.direction = glm::normalize(cam.view
+            - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f)
+            - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f)
+        );
 
-            segment.pixelIndex = index;
-            segment.remainingBounces = traceDepth;
-        }
+        segment.pixelIndex = index;
+        segment.remainingBounces = traceDepth;
         
     }
 }
@@ -374,7 +369,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 {
     const int traceDepth = hst_scene->state.traceDepth;
     const Camera& cam = hst_scene->state.camera;
-    const int pixelcount = cam.resolution.x * cam.resolution.y * samplePerPixel;
+    const int pixelcount = cam.resolution.x * cam.resolution.y;
 
     // 2D block for generating ray from camera
     const dim3 blockSize2d(8, 8);
@@ -416,7 +411,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     // TODO: perform one iteration of path tracing
 
-    generateRayFromCamera << <blocksPerGrid2d, blockSize2d >> > (cam, iter, traceDepth, dev_paths, samplePerPixel);
+    generateRayFromCamera << <blocksPerGrid2d, blockSize2d >> > (cam, iter, traceDepth, dev_paths);
     checkCUDAError("generate camera ray");
 
     int depth = 0;
