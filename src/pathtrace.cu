@@ -6,6 +6,9 @@
 #include <thrust/execution_policy.h>
 #include <thrust/random.h>
 #include <thrust/remove.h>
+#include <thrust/device_vector.h>
+#include <thrust/host_vector.h>
+#include <thrust/scan.h>
 
 #include "sceneStructs.h"
 #include "scene.h"
@@ -82,6 +85,9 @@ static PathSegment* dev_paths = NULL;
 static ShadeableIntersection* dev_intersections = NULL;
 // TODO: static variables for device memory, any extra info you need, etc
 // ...
+static int* dev_bools = NULL;
+static int* dev_indices = NULL;
+static PathSegment* dev_paths_temp = NULL;
 
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
@@ -110,6 +116,11 @@ void pathtraceInit(Scene* scene)
     cudaMemset(dev_intersections, 0, pixelcount * sizeof(ShadeableIntersection));
 
     // TODO: initialize any extra device memeory you need
+    cudaMalloc(&dev_bools, pixelcount * sizeof(int));
+
+    cudaMalloc(&dev_indices, pixelcount * sizeof(int));
+
+    cudaMalloc(&dev_paths_temp, pixelcount * sizeof(PathSegment));
 
     checkCUDAError("pathtraceInit");
 }
@@ -122,7 +133,9 @@ void pathtraceFree()
     cudaFree(dev_materials);
     cudaFree(dev_intersections);
     // TODO: clean up any extra device memory you created
-
+    cudaFree(dev_bools);
+    cudaFree(dev_indices);
+    cudaFree(dev_paths_temp);
     checkCUDAError("pathtraceFree");
 }
 
@@ -222,6 +235,7 @@ __global__ void computeIntersections(
             intersections[path_index].t = t_min;
             intersections[path_index].materialId = geoms[hit_geom_index].materialid;
             intersections[path_index].surfaceNormal = normal;
+            intersections[path_index].intersectPoint = intersect_point;
         }
     }
 }
@@ -260,14 +274,13 @@ __global__ void shadeFakeMaterial(
             // If the material indicates that the object was a light, "light" the ray
             if (material.emittance > 0.0f) {
                 pathSegments[idx].color *= (materialColor * material.emittance);
+                pathSegments[idx].remainingBounces = 0;
             }
             // Otherwise, do some pseudo-lighting computation. This is actually more
             // like what you would expect from shading in a rasterizer like OpenGL.
             // TODO: replace this! you should be able to start with basically a one-liner
             else {
-                float lightTerm = glm::dot(intersection.surfaceNormal, glm::vec3(0.0f, 1.0f, 0.0f));
-                pathSegments[idx].color *= (materialColor * lightTerm) * 0.3f + ((1.0f - intersection.t * 0.02f) * materialColor) * 0.7f;
-                pathSegments[idx].color *= u01(rng); // apply some noise because why not
+                scatterRay(pathSegments[idx], intersection.intersectPoint,intersection.surfaceNormal,material, rng);
             }
             // If there was no intersection, color the ray black.
             // Lots of renderers use 4 channel color, RGBA, where A = alpha, often
@@ -276,8 +289,44 @@ __global__ void shadeFakeMaterial(
         }
         else {
             pathSegments[idx].color = glm::vec3(0.0f);
+            pathSegments[idx].remainingBounces = 0;
         }
     }
+}
+
+__global__ void kernIdentifyAlive(
+    int n,
+    int* bools,
+    PathSegment* paths)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n) {
+        bools[idx] = (paths[idx].remainingBounces > 0) ? 1 : 0;
+    }
+}
+
+__global__ void kernScatter(
+    int n,
+    PathSegment* odata,
+    PathSegment* idata,
+    int* bools,
+    int* indices)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n && bools[idx] == 1) {
+        int outIdx = indices[idx];
+        odata[outIdx] = idata[idx];
+    }
+}
+
+void scan(int n, int* odata, const int* idata) {
+    if (n <= 0) return;
+    thrust::device_vector<int> d_in(idata, idata + n);
+    thrust::device_vector<int> d_out(n);
+
+    thrust::exclusive_scan(d_in.begin(), d_in.end(), d_out.begin());
+
+    thrust::copy(d_out.begin(), d_out.end(), odata);
 }
 
 // Add the current iteration's output to the overall image
@@ -388,7 +437,29 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             dev_paths,
             dev_materials
         );
-        iterationComplete = true; // TODO: should be based off stream compaction results.
+        
+        // TODO: should be based off stream compaction results.
+        /*dim3 numblocks = (num_paths + blockSize1d - 1) / blockSize1d;
+
+        kernIdentifyAlive << <numblocks, blockSize1d >> > (num_paths, dev_bools, dev_paths);
+
+        scan(num_paths, dev_indices, dev_bools);
+
+        kernScatter << <numblocks, blockSize1d >> > (num_paths, dev_paths_temp, dev_paths, dev_bools, dev_indices);
+
+        int count;
+        cudaMemcpy(&count, dev_indices + (num_paths - 1), sizeof(int), cudaMemcpyDeviceToHost);
+
+        int lastBool;
+        cudaMemcpy(&lastBool, dev_bools + (num_paths - 1), sizeof(int), cudaMemcpyDeviceToHost);
+
+        num_paths = lastBool + count;
+        std::swap(dev_paths, dev_paths_temp);*/
+
+        //if (depth >= traceDepth || num_paths <= 0 ) {
+            //iterationComplete = true;
+        //}
+        if (depth >= traceDepth) iterationComplete = true;
 
         if (guiData != NULL)
         {
