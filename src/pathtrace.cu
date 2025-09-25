@@ -89,6 +89,9 @@ static int* dev_bools = NULL;
 static int* dev_indices = NULL;
 static PathSegment* dev_paths_temp = NULL;
 
+//for pathsegment size
+static int samplePerPixel = 2;
+
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
     guiData = imGuiData;
@@ -104,7 +107,7 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_image, pixelcount * sizeof(glm::vec3));
     cudaMemset(dev_image, 0, pixelcount * sizeof(glm::vec3));
 
-    cudaMalloc(&dev_paths, pixelcount * sizeof(PathSegment));
+    cudaMalloc(&dev_paths, pixelcount * samplePerPixel * sizeof(PathSegment));
 
     cudaMalloc(&dev_geoms, scene->geoms.size() * sizeof(Geom));
     cudaMemcpy(dev_geoms, scene->geoms.data(), scene->geoms.size() * sizeof(Geom), cudaMemcpyHostToDevice);
@@ -112,15 +115,15 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_materials, scene->materials.size() * sizeof(Material));
     cudaMemcpy(dev_materials, scene->materials.data(), scene->materials.size() * sizeof(Material), cudaMemcpyHostToDevice);
 
-    cudaMalloc(&dev_intersections, pixelcount * sizeof(ShadeableIntersection));
-    cudaMemset(dev_intersections, 0, pixelcount * sizeof(ShadeableIntersection));
+    cudaMalloc(&dev_intersections, pixelcount * samplePerPixel * sizeof(ShadeableIntersection));
+    cudaMemset(dev_intersections, 0, pixelcount * samplePerPixel * sizeof(ShadeableIntersection));
 
     // TODO: initialize any extra device memeory you need
-    cudaMalloc(&dev_bools, pixelcount * sizeof(int));
+    cudaMalloc(&dev_bools, pixelcount * samplePerPixel * sizeof(int));
 
-    cudaMalloc(&dev_indices, pixelcount * sizeof(int));
+    cudaMalloc(&dev_indices, pixelcount * samplePerPixel * sizeof(int));
 
-    cudaMalloc(&dev_paths_temp, pixelcount * sizeof(PathSegment));
+    cudaMalloc(&dev_paths_temp, pixelcount * samplePerPixel * sizeof(PathSegment));
 
     checkCUDAError("pathtraceInit");
 }
@@ -147,26 +150,29 @@ void pathtraceFree()
 * motion blur - jitter rays "in time"
 * lens effect - jitter ray origin positions based on a lens
 */
-__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments)
+__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments, int samplePerPixel)
 {
     int x = (blockIdx.x * blockDim.x) + threadIdx.x;
     int y = (blockIdx.y * blockDim.y) + threadIdx.y;
 
     if (x < cam.resolution.x && y < cam.resolution.y) {
-        int index = x + (y * cam.resolution.x);
-        PathSegment& segment = pathSegments[index];
+        for (int i = 0; i < samplePerPixel; ++i) {
+            int index = x + (y * cam.resolution.x);
+            PathSegment& segment = pathSegments[index * samplePerPixel +i];
 
-        segment.ray.origin = cam.position;
-        segment.color = glm::vec3(1.0f, 1.0f, 1.0f);
+            segment.ray.origin = cam.position;
+            segment.color = glm::vec3(1.0f, 1.0f, 1.0f);
 
-        // TODO: implement antialiasing by jittering the ray
-        segment.ray.direction = glm::normalize(cam.view
-            - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f)
-            - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f)
-        );
+            // TODO: implement antialiasing by jittering the ray
+            segment.ray.direction = glm::normalize(cam.view
+                - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f)
+                - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f)
+            );
 
-        segment.pixelIndex = index;
-        segment.remainingBounces = traceDepth;
+            segment.pixelIndex = index;
+            segment.remainingBounces = traceDepth;
+        }
+        
     }
 }
 
@@ -249,7 +255,7 @@ __global__ void computeIntersections(
 // Note that this shader does NOT do a BSDF evaluation!
 // Your shaders should handle that - this can allow techniques such as
 // bump mapping.
-__global__ void shadeFakeMaterial(
+__global__ void shadeMaterial(
     int iter,
     int num_paths,
     ShadeableIntersection* shadeableIntersections,
@@ -257,6 +263,12 @@ __global__ void shadeFakeMaterial(
     Material* materials)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+
+    if (pathSegments[idx].remainingBounces <= 0)
+    {
+        return;
+    }
+
     if (idx < num_paths)
     {
         ShadeableIntersection intersection = shadeableIntersections[idx];
@@ -265,7 +277,7 @@ __global__ void shadeFakeMaterial(
           // Set up the RNG
           // LOOK: this is how you use thrust's RNG! Please look at
           // makeSeededRandomEngine as well.
-            thrust::default_random_engine rng = makeSeededRandomEngine(iter, idx, 0);
+            thrust::default_random_engine rng = makeSeededRandomEngine(iter, idx, pathSegments[idx].remainingBounces);
             thrust::uniform_real_distribution<float> u01(0, 1);
 
             Material material = materials[intersection.materialId];
@@ -310,13 +322,26 @@ __global__ void kernScatter(
     PathSegment* odata,
     PathSegment* idata,
     int* bools,
-    int* indices)
+    int* indices,
+    int aliveCount)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < n && bools[idx] == 1) {
-        int outIdx = indices[idx];
+
+    if (idx < n)
+    {
+        int outIdx;
+        if (bools[idx] == 1)
+        {
+            outIdx = indices[idx];
+        }
+        else
+        {
+            outIdx = aliveCount + (idx - indices[idx]);
+        }
+
         odata[outIdx] = idata[idx];
     }
+    
 }
 
 void scan(int n, int* odata, const int* idata) {
@@ -349,7 +374,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 {
     const int traceDepth = hst_scene->state.traceDepth;
     const Camera& cam = hst_scene->state.camera;
-    const int pixelcount = cam.resolution.x * cam.resolution.y;
+    const int pixelcount = cam.resolution.x * cam.resolution.y * samplePerPixel;
 
     // 2D block for generating ray from camera
     const dim3 blockSize2d(8, 8);
@@ -391,7 +416,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     // TODO: perform one iteration of path tracing
 
-    generateRayFromCamera<<<blocksPerGrid2d, blockSize2d>>>(cam, iter, traceDepth, dev_paths);
+    generateRayFromCamera << <blocksPerGrid2d, blockSize2d >> > (cam, iter, traceDepth, dev_paths, samplePerPixel);
     checkCUDAError("generate camera ray");
 
     int depth = 0;
@@ -430,7 +455,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         // TODO: compare between directly shading the path segments and shading
         // path segments that have been reshuffled to be contiguous in memory.
 
-        shadeFakeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
+        shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
             iter,
             num_paths,
             dev_intersections,
@@ -439,27 +464,66 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         );
         
         // TODO: should be based off stream compaction results.
-        /*dim3 numblocks = (num_paths + blockSize1d - 1) / blockSize1d;
+       
+        cudaDeviceSynchronize();
+        checkCUDAError("shade materials");
 
-        kernIdentifyAlive << <numblocks, blockSize1d >> > (num_paths, dev_bools, dev_paths);
+       if (depth < traceDepth){
+            int activePaths = num_paths;
+            if (activePaths > 0)
+            {
+                dim3 numBlocks = (activePaths + blockSize1d - 1) / blockSize1d;
 
-        scan(num_paths, dev_indices, dev_bools);
+                kernIdentifyAlive << <numBlocks, blockSize1d >> > (activePaths, dev_bools, dev_paths);
+                cudaDeviceSynchronize();
+                checkCUDAError("identify alive paths");
 
-        kernScatter << <numblocks, blockSize1d >> > (num_paths, dev_paths_temp, dev_paths, dev_bools, dev_indices);
+                scan(activePaths, dev_indices, dev_bools);
+                cudaDeviceSynchronize();
 
-        int count;
-        cudaMemcpy(&count, dev_indices + (num_paths - 1), sizeof(int), cudaMemcpyDeviceToHost);
+                int count = 0;
+                int lastBool = 0;
+                cudaMemcpy(&count, dev_indices + (activePaths - 1), sizeof(int), cudaMemcpyDeviceToHost);
+                cudaMemcpy(&lastBool, dev_bools + (activePaths - 1), sizeof(int), cudaMemcpyDeviceToHost);
+                int aliveCount = count + lastBool;
 
-        int lastBool;
-        cudaMemcpy(&lastBool, dev_bools + (num_paths - 1), sizeof(int), cudaMemcpyDeviceToHost);
+                kernScatter << <numBlocks, blockSize1d >> > (
+                    activePaths,
+                    dev_paths_temp,
+                    dev_paths,
+                    dev_bools,
+                    dev_indices,
+                    aliveCount
+                    );
+                cudaDeviceSynchronize();
+                checkCUDAError("scatter compacted paths");
 
-        num_paths = lastBool + count;
-        std::swap(dev_paths, dev_paths_temp);*/
+                int tailCount = pixelcount - activePaths;
+                if (tailCount > 0)
+                {
+                    cudaMemcpy(
+                        dev_paths_temp + activePaths,
+                        dev_paths + activePaths,
+                        tailCount * sizeof(PathSegment),
+                        cudaMemcpyDeviceToDevice
+                    );
+                    checkCUDAError("copy compacted tail");
+                }
 
-        //if (depth >= traceDepth || num_paths <= 0 ) {
-            //iterationComplete = true;
-        //}
-        if (depth >= traceDepth) iterationComplete = true;
+                std::swap(dev_paths, dev_paths_temp);
+
+                num_paths = aliveCount;
+            }
+
+            if (num_paths <= 0)
+            {
+                iterationComplete = true;
+            }
+        }
+        else
+        {
+            iterationComplete = true;
+        }
 
         if (guiData != NULL)
         {
@@ -469,7 +533,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     // Assemble this iteration and apply it to the image
     dim3 numBlocksPixels = (pixelcount + blockSize1d - 1) / blockSize1d;
-    finalGather<<<numBlocksPixels, blockSize1d>>>(num_paths, dev_image, dev_paths);
+    finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths);
 
     ///////////////////////////////////////////////////////////////////////////
 
