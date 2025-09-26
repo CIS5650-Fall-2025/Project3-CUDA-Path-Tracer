@@ -9,6 +9,10 @@
 #include <thrust/device_vector.h>
 #include <thrust/host_vector.h>
 #include <thrust/scan.h>
+#include <thrust/sort.h>
+#include <thrust/device_ptr.h>
+#include <thrust/iterator/zip_iterator.h>
+#include <thrust/tuple.h>
 
 #include "sceneStructs.h"
 #include "scene.h"
@@ -88,6 +92,7 @@ static ShadeableIntersection* dev_intersections = NULL;
 static int* dev_bools = NULL;
 static int* dev_indices = NULL;
 static PathSegment* dev_paths_temp = NULL;
+static int* dev_materialIDs = NULL;
 
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
@@ -122,6 +127,8 @@ void pathtraceInit(Scene* scene)
 
     cudaMalloc(&dev_paths_temp, pixelcount * sizeof(PathSegment));
 
+    cudaMalloc(&dev_materialIDs, pixelcount * sizeof(int));
+
     checkCUDAError("pathtraceInit");
 }
 
@@ -136,6 +143,7 @@ void pathtraceFree()
     cudaFree(dev_bools);
     cudaFree(dev_indices);
     cudaFree(dev_paths_temp);
+    cudaFree(dev_materialIDs);
     checkCUDAError("pathtraceFree");
 }
 
@@ -302,18 +310,31 @@ __global__ void shadeMaterial(
 }
 
 __global__ void kernIdentifyAlive(
-    int n,
+    int num_paths,
     int* bools,
     PathSegment* paths)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < n) {
+    if (idx < num_paths) {
         bools[idx] = (paths[idx].remainingBounces > 0) ? 1 : 0;
     }
 }
 
+__global__ void kernSortByMaterial(
+    int num_paths,
+    const ShadeableIntersection* intersections,
+    int* materialIDs)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < num_paths)
+    {
+        const ShadeableIntersection& intersection = intersections[idx];
+        materialIDs[idx] = (intersection.t > 0.f) ? intersection.materialId : INT_MAX;
+    }
+}
+
 __global__ void kernScatter(
-    int n,
+    int num_paths,
     PathSegment* odata,
     PathSegment* idata,
     int* bools,
@@ -322,7 +343,7 @@ __global__ void kernScatter(
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
-    if (idx < n)
+    if (idx < num_paths)
     {
         int outIdx;
         if (bools[idx] == 1)
@@ -449,6 +470,18 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         // materials you have in the scenefile.
         // TODO: compare between directly shading the path segments and shading
         // path segments that have been reshuffled to be contiguous in memory.
+
+        //sort by material
+        dim3 numblocksMaterial = (num_paths + blockSize1d - 1) / blockSize1d;
+        kernSortByMaterial << <numblocksMaterial, blockSize1d >> > (
+            num_paths,
+            dev_intersections,
+            dev_materialIDs);
+        checkCUDAError("sort materials by ID");
+        auto keysBegin = thrust::device_pointer_cast(dev_materialIDs);
+        auto combineBegin = thrust::make_zip_iterator(thrust::make_tuple(thrust::device_pointer_cast(dev_paths),thrust::device_pointer_cast(dev_intersections)));
+        thrust::sort_by_key(thrust::device, keysBegin, keysBegin + num_paths, combineBegin);
+        cudaDeviceSynchronize();
 
         shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
             iter,
