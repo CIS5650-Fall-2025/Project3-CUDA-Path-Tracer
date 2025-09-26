@@ -54,12 +54,15 @@ __host__ __device__ void scatterRay(
     // TODO: implement this.
     // A basic implementation of pure-diffuse shading will just call the
     // calculateRandomDirectionInHemisphere defined above.
-    if (pathSegment.remainingBounces <= 0) return;
+    pathSegment.remainingBounces--;
+    if (pathSegment.remainingBounces <= 0) {
+        pathSegment.color = glm::vec3(0.0f);
+        return;
+    }
     glm::vec3 outDir = calculateRandomDirectionInHemisphere(normal, rng);
 
     pathSegment.ray.origin = intersect + 0.001f * normal;
     pathSegment.ray.direction = glm::normalize(outDir);
     pathSegment.color *= m.color;
 
-    pathSegment.remainingBounces--;
 }
