@@ -154,7 +154,7 @@ __host__ __device__ inline float gaussianWeight(float x, float y)
 {
     float x2 = x * x + y * y;
     float sigma2 = SIGMA * SIGMA;
-    return expf(-x2 / 2.f * sigma2);
+    return expf(-x2 / (2.f * sigma2));
 }
 
 /**
@@ -179,10 +179,14 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
 
         // TODO: implement antialiasing by jittering the ray
         thrust::default_random_engine rng = makeSeededRandomEngine(iter, index, 0);
-        thrust::uniform_real_distribution<float> u01(0.f, 1f);
+        thrust::uniform_real_distribution<float> u01(0.f, 1.f);
 
-        float newX = x + u01(rng);
-        float newY = y + u01(rng);
+        float xOffset = u01(rng) - 0.5f;
+        float yOffset = u01(rng) - 0.5f;
+        float weight = gaussianWeight(xOffset, yOffset);
+
+        float newX = x + 0.5f + xOffset;
+        float newY = y + 0.5f + yOffset;
 
         segment.ray.direction = glm::normalize(cam.view
             - cam.right * cam.pixelLength.x * ((float)newX - (float)cam.resolution.x * 0.5f)
@@ -191,6 +195,7 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
 
         segment.pixelIndex = index;
         segment.remainingBounces = traceDepth;
+        segment.weight = weight;
         
     }
 }
@@ -394,7 +399,7 @@ __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iteration
     if (index < nPaths)
     {
         PathSegment iterationPath = iterationPaths[index];
-        image[iterationPath.pixelIndex] += iterationPath.color;
+        image[iterationPath.pixelIndex] += iterationPath.color * iterationPath.weight;
     }
 }
 
