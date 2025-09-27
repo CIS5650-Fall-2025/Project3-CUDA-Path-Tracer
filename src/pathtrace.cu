@@ -26,6 +26,8 @@
 
 #define SIGMA 0.8f //for gaussian
 
+#define SORTBYMATERIAL true;
+
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
 #define checkCUDAError(msg) checkCUDAErrorFn(msg, FILENAME, __LINE__)
 void checkCUDAErrorFn(const char* msg, const char* file, int line)
@@ -493,16 +495,19 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         // path segments that have been reshuffled to be contiguous in memory.
 
         //sort by material
-        dim3 numblocksMaterial = (num_paths + blockSize1d - 1) / blockSize1d;
-        kernSortByMaterial << <numblocksMaterial, blockSize1d >> > (
-            num_paths,
-            dev_intersections,
-            dev_materialIDs);
-        checkCUDAError("sort materials by ID");
-        auto keysBegin = thrust::device_pointer_cast(dev_materialIDs);
-        auto combineBegin = thrust::make_zip_iterator(thrust::make_tuple(thrust::device_pointer_cast(dev_paths),thrust::device_pointer_cast(dev_intersections)));
-        thrust::sort_by_key(thrust::device, keysBegin, keysBegin + num_paths, combineBegin);
-        cudaDeviceSynchronize();
+        bool sortByMaterial = SORTBYMATERIAL;
+        if (sortByMaterial) {
+            dim3 numblocksMaterial = (num_paths + blockSize1d - 1) / blockSize1d;
+            kernSortByMaterial << <numblocksMaterial, blockSize1d >> > (
+                num_paths,
+                dev_intersections,
+                dev_materialIDs);
+            checkCUDAError("sort materials by ID");
+            auto keysBegin = thrust::device_pointer_cast(dev_materialIDs);
+            auto combineBegin = thrust::make_zip_iterator(thrust::make_tuple(thrust::device_pointer_cast(dev_paths), thrust::device_pointer_cast(dev_intersections)));
+            thrust::sort_by_key(thrust::device, keysBegin, keysBegin + num_paths, combineBegin);
+            cudaDeviceSynchronize();
+        }
 
         shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
             iter,
