@@ -24,6 +24,8 @@
 
 #define ERRORCHECK 1
 
+#define SIGMA 0.8f //for gaussian
+
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
 #define checkCUDAError(msg) checkCUDAErrorFn(msg, FILENAME, __LINE__)
 void checkCUDAErrorFn(const char* msg, const char* file, int line)
@@ -147,6 +149,14 @@ void pathtraceFree()
     checkCUDAError("pathtraceFree");
 }
 
+//for anti-aliasing 
+__host__ __device__ inline float gaussianWeight(float x, float y)
+{
+    float x2 = x * x + y * y;
+    float sigma2 = SIGMA * SIGMA;
+    return expf(-x2 / 2.f * sigma2);
+}
+
 /**
 * Generate PathSegments with rays from the camera through the screen into the
 * scene, which is the first bounce of rays.
@@ -168,9 +178,15 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         segment.color = glm::vec3(1.0f, 1.0f, 1.0f);
 
         // TODO: implement antialiasing by jittering the ray
+        thrust::default_random_engine rng = makeSeededRandomEngine(iter, index, 0);
+        thrust::uniform_real_distribution<float> u01(0.f, 1f);
+
+        float newX = x + u01(rng);
+        float newY = y + u01(rng);
+
         segment.ray.direction = glm::normalize(cam.view
-            - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f)
-            - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f)
+            - cam.right * cam.pixelLength.x * ((float)newX - (float)cam.resolution.x * 0.5f)
+            - cam.up * cam.pixelLength.y * ((float)newY - (float)cam.resolution.y * 0.5f)
         );
 
         segment.pixelIndex = index;
