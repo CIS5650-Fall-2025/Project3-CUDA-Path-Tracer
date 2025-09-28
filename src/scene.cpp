@@ -61,6 +61,9 @@ void Scene::loadFromJSON(const std::string& jsonName)
             newMaterial.color = glm::vec3(0.0f);
             newMaterial.specular.color = glm::vec3(col[0], col[1], col[2]);
             newMaterial.hasReflective = 1.f;
+
+            auto roughIt = p.find("ROUGHNESS");
+            if (roughIt != p.end()) newMaterial.roughness = roughIt->get<float>();
         }
         MatNameToID[name] = materials.size();
         materials.emplace_back(newMaterial);
