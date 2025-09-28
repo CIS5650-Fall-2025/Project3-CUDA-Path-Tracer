@@ -57,7 +57,10 @@ void Scene::loadFromJSON(const std::string& jsonName)
         else if (p["TYPE"] == "Specular")
         {
             const auto& col = p["RGB"];
-            newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            //newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.color = glm::vec3(0.0f);
+            newMaterial.specular.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasReflective = 1.f;
         }
         MatNameToID[name] = materials.size();
         materials.emplace_back(newMaterial);

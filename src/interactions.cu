@@ -59,10 +59,21 @@ __host__ __device__ void scatterRay(
         pathSegment.color = glm::vec3(0.0f);
         return;
     }
-    glm::vec3 outDir = calculateRandomDirectionInHemisphere(normal, rng);
+    glm::vec3 inDir = glm::normalize(pathSegment.ray.direction);
+    glm::vec3 N = (glm::dot(inDir, normal) < 0.0f) ? normal : -normal;
+   
+    if (m.hasReflective > 0.f) { //reflection
 
-    pathSegment.ray.origin = intersect + 0.001f * normal;
-    pathSegment.ray.direction = glm::normalize(outDir);
-    pathSegment.color *= m.color;
+        glm::vec3 OutDir = glm::reflect(inDir, N);
+        pathSegment.ray.direction = glm::normalize(OutDir);
+        pathSegment.color *= m.specular.color;
+        return;
 
+    }
+    else { // diffuse
+        glm::vec3 outDir = calculateRandomDirectionInHemisphere(N, rng);
+        pathSegment.ray.origin = intersect + 0.001f * N;
+        pathSegment.ray.direction = glm::normalize(outDir);
+        pathSegment.color *= m.color;
+    }
 }
