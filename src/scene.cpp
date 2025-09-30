@@ -36,7 +36,7 @@ Scene::Scene(string filename)
 }
 
 
-std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
+Mesh loadGLTFMesh(const std::string& filename) {
     tinygltf::Model model;
     tinygltf::TinyGLTF loader;
     std::string err, warn;
@@ -54,7 +54,6 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
     if (!ret) throw std::runtime_error("Failed to load glTF file: " + filename);
 
     Mesh mesh;
-    std::vector<Triangle> triangles;
 
     // For simplicity: just take the first mesh & first primitive
     const tinygltf::Mesh& gltfMesh = model.meshes[0];
@@ -114,27 +113,7 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
         mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
         });
 
-    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        uint32_t i0 = mesh.indices[i];
-        uint32_t i1 = mesh.indices[i + 1];
-        uint32_t i2 = mesh.indices[i + 2];
-
-        const Vertex& v0 = mesh.vertices[i0];
-        const Vertex& v1 = mesh.vertices[i1];
-        const Vertex& v2 = mesh.vertices[i2];
-
-        Triangle tri;
-        tri.v0 = v0.position;
-        tri.v1 = v1.position;
-        tri.v2 = v2.position;
-        tri.n0 = v0.normal;
-        tri.n1 = v1.normal;
-        tri.n2 = v2.normal;
-
-        triangles.push_back(tri);
-    }
-
-    return triangles;
+    return mesh;
 }
 
 void Scene::loadFromJSON(const std::string& jsonName)
@@ -200,14 +179,7 @@ void Scene::loadFromJSON(const std::string& jsonName)
             newGeom.type = MESH;
             auto It = p.find("MESHNAME");
             if (It != p.end()) {
-                std::vector<Triangle> tris = loadGLTFMesh(It->get<std::string>());
-
-                int triStart = meshTriangles.size();
-                meshTriangles.insert(meshTriangles.end(), tris.begin(), tris.end());
-                int triEnd = meshTriangles.size();
-
-                newGeom.triangleStart = triStart;
-                newGeom.triangleEnd = triEnd;
+                Mesh m = loadGLTFMesh(It->get<string>());
             }
         }
         newGeom.materialid = MatNameToID[p["MATERIAL"]];
