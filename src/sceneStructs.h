@@ -1,5 +1,6 @@
 #pragma once
 
+
 #include <cuda_runtime.h>
 
 #include "glm/glm.hpp"
@@ -12,7 +13,8 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    MESH
 };
 
 struct Ray

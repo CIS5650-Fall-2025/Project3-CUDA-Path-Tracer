@@ -2,6 +2,9 @@
 
 #include "utilities.h"
 
+#define TINYGLTF_IMPLEMENTATION
+#include "../external/include/tiny_gltf.h"
+
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtx/string_cast.hpp>
 #include "json.hpp"
@@ -13,6 +16,7 @@
 
 using namespace std;
 using json = nlohmann::json;
+
 
 Scene::Scene(string filename)
 {
@@ -29,6 +33,87 @@ Scene::Scene(string filename)
         cout << "Couldn't read from " << filename << endl;
         exit(-1);
     }
+}
+
+
+Mesh loadGLTFMesh(const std::string& filename) {
+    tinygltf::Model model;
+    tinygltf::TinyGLTF loader;
+    std::string err, warn;
+
+    bool ret;
+    if (filename.rfind(".glb") != std::string::npos) {
+        ret = loader.LoadBinaryFromFile(&model, &err, &warn, filename); // GLB
+    }
+    else {
+        ret = loader.LoadASCIIFromFile(&model, &err, &warn, filename); // glTF
+    }
+
+    if (!warn.empty()) std::cout << "Warn: " << warn << std::endl;
+    if (!err.empty())  std::cerr << "Err: " << err << std::endl;
+    if (!ret) throw std::runtime_error("Failed to load glTF file: " + filename);
+
+    Mesh mesh;
+
+    // For simplicity: just take the first mesh & first primitive
+    const tinygltf::Mesh& gltfMesh = model.meshes[0];
+    const tinygltf::Primitive& primitive = gltfMesh.primitives[0];
+
+    // ===== Indices =====
+    {
+        const tinygltf::Accessor& accessor = model.accessors[primitive.indices];
+        const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+        const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+
+        const void* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+        size_t indexCount = accessor.count;
+
+        if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
+            const uint16_t* buf = static_cast<const uint16_t*>(dataPtr);
+            for (size_t i = 0; i < indexCount; i++) {
+                mesh.indices.push_back(static_cast<uint32_t>(buf[i]));
+            }
+        }
+        else if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
+            const uint32_t* buf = static_cast<const uint32_t*>(dataPtr);
+            for (size_t i = 0; i < indexCount; i++) {
+                mesh.indices.push_back(buf[i]);
+            }
+        }
+    }
+
+    // ===== Attributes =====
+    size_t vertexCount = model.accessors[primitive.attributes.find("POSITION")->second].count;
+    mesh.vertices.resize(vertexCount);
+
+    auto readAttribute = [&](const std::string& name, auto setter) {
+        auto it = primitive.attributes.find(name);
+        if (it == primitive.attributes.end()) return;
+
+        const tinygltf::Accessor& accessor = model.accessors[it->second];
+        const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+        const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+
+        const unsigned char* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+        size_t stride = accessor.ByteStride(view);
+
+        for (size_t i = 0; i < accessor.count; i++) {
+            const float* v = reinterpret_cast<const float*>(dataPtr + stride * i);
+            setter(i, v);
+        }
+        };
+
+    // Position
+    readAttribute("POSITION", [&](size_t i, const float* v) {
+        mesh.vertices[i].position = glm::vec3(v[0], v[1], v[2]);
+        });
+
+    // Normal
+    readAttribute("NORMAL", [&](size_t i, const float* v) {
+        mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
+        });
+
+    return mesh;
 }
 
 void Scene::loadFromJSON(const std::string& jsonName)
@@ -60,16 +145,18 @@ void Scene::loadFromJSON(const std::string& jsonName)
             newMaterial.color = glm::vec3(col[0], col[1], col[2]);
             newMaterial.specular.color = glm::vec3(col[0], col[1], col[2]);
             newMaterial.hasReflective = 1.f;
-
             auto roughIt = p.find("ROUGHNESS");
             if (roughIt != p.end()) newMaterial.roughness = roughIt->get<float>();
         }
         else if (p["TYPE"] == "Refractive") {
             const auto& col = p["RGB"];
             newMaterial.color = glm::vec3(col[0], col[1], col[2]);
-
+            newMaterial.specular.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasRefractive = 1.f;
             auto roughIt = p.find("ROUGHNESS");
             if (roughIt != p.end()) newMaterial.roughness = roughIt->get<float>();
+            auto IORIt = p.find("IOR");
+            if (IORIt != p.end()) newMaterial.indexOfRefraction = IORIt->get<float>();
         }
         MatNameToID[name] = materials.size();
         materials.emplace_back(newMaterial);
@@ -83,9 +170,17 @@ void Scene::loadFromJSON(const std::string& jsonName)
         {
             newGeom.type = CUBE;
         }
-        else
+        else if (type == "sphere")
         {
             newGeom.type = SPHERE;
+        }
+        else
+        {
+            newGeom.type = MESH;
+            auto It = p.find("MESHNAME");
+            if (It != p.end()) {
+                Mesh m = loadGLTFMesh(It->get<string>());
+            }
         }
         newGeom.materialid = MatNameToID[p["MATERIAL"]];
         const auto& trans = p["TRANS"];

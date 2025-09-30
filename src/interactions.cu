@@ -59,31 +59,37 @@ __host__ __device__ void scatterRay(
         pathSegment.color = glm::vec3(0.0f);
         return;
     }
-    glm::vec3 inDir = glm::normalize(pathSegment.ray.direction);
-    glm::vec3 N = (glm::dot(inDir, normal) < 0.0f) ? normal : -normal;
+    thrust::uniform_real_distribution<float> u01(0, 1);
 
-   
-    if (m.hasReflective > 0.f) { //reflection
-        glm::vec3 PerfectReflectionDir = glm::reflect(inDir, N);
-        if (m.roughness == 0.f) { // perfect reflection
-            pathSegment.ray.direction = glm::normalize(PerfectReflectionDir);
-            pathSegment.ray.origin = intersect + 0.001f * pathSegment.ray.direction;
+    glm::vec3 inDir = glm::normalize(pathSegment.ray.direction);
+    bool entering = glm::dot(inDir, normal) < 0.0f;
+    glm::vec3 N = entering ? normal : -normal;
+
+    if (m.hasReflective > 0.f) {
+        glm::vec3 perfectReflectionDir = glm::normalize(glm::reflect(inDir, N));
+
+        glm::vec3 scatterDir = perfectReflectionDir;
+
+        if (m.roughness > 0.f) {
+            glm::vec3 sampleDir = calculateRandomDirectionInHemisphere(N, rng);
+            scatterDir = glm::normalize(perfectReflectionDir + m.roughness * sampleDir);
+        }
+
+        if (glm::dot(scatterDir, N) > 0.f) { 
+            pathSegment.ray.direction = scatterDir;
+            pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
             pathSegment.color *= m.specular.color;
             return;
         }
-        else{ // imperfect reflection
-            glm::vec3 sampleDir = calculateRandomDirectionInHemisphere(N, rng);
-            glm::vec3 outDir = glm::normalize(glm::mix(PerfectReflectionDir, sampleDir, m.roughness));
-            pathSegment.ray.direction = outDir;
-            pathSegment.ray.origin = intersect + 0.001f * pathSegment.ray.direction;
-            pathSegment.color *= m.specular.color;
+        else {
+            //if scatter below the surface, absorb the ray
+            pathSegment.remainingBounces = 0;
+            return;
         }
+    }
 
-    }
-    else { // diffuse
-        glm::vec3 outDir = calculateRandomDirectionInHemisphere(N, rng);
-        pathSegment.ray.direction = glm::normalize(outDir);
-        pathSegment.ray.origin = intersect + 0.001f * pathSegment.ray.direction;
-        pathSegment.color *= m.color;
-    }
+    glm::vec3 outDir = calculateRandomDirectionInHemisphere(N, rng);
+    pathSegment.ray.direction = glm::normalize(outDir);
+    pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
+    pathSegment.color *= m.color;
 }
