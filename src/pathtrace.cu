@@ -97,6 +97,7 @@ static int* dev_bools = NULL;
 static int* dev_indices = NULL;
 static PathSegment* dev_paths_temp = NULL;
 static int* dev_materialIDs = NULL;
+static Triangle* dev_meshTriangles = NULL;
 
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
@@ -133,6 +134,11 @@ void pathtraceInit(Scene* scene)
 
     cudaMalloc(&dev_materialIDs, pixelcount * sizeof(int));
 
+    if (!scene->meshTriangles.empty()) {
+        cudaMalloc(&dev_meshTriangles, scene->meshTriangles.size() * sizeof(Triangle));
+        cudaMemcpy(dev_meshTriangles, scene->meshTriangles.data(), scene->meshTriangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice);
+    }
+
     checkCUDAError("pathtraceInit");
 }
 
@@ -148,6 +154,7 @@ void pathtraceFree()
     cudaFree(dev_indices);
     cudaFree(dev_paths_temp);
     cudaFree(dev_materialIDs);
+    cudaFree(dev_meshTriangles);
     checkCUDAError("pathtraceFree");
 }
 
@@ -212,7 +219,8 @@ __global__ void computeIntersections(
     PathSegment* pathSegments,
     Geom* geoms,
     int geoms_size,
-    ShadeableIntersection* intersections)
+    ShadeableIntersection* intersections,
+    Triangle* dev_triangles)
 {
     int path_index = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -246,7 +254,7 @@ __global__ void computeIntersections(
             }
             // TODO: add more intersection tests here... triangle? metaball? CSG?
             else {
-                //t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside);
+                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles);
             }
 
             // Compute the minimum t from the intersection tests to determine what
@@ -482,7 +490,8 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             dev_paths,
             dev_geoms,
             hst_scene->geoms.size(),
-            dev_intersections
+            dev_intersections,
+            dev_meshTriangles
         );
         checkCUDAError("trace one bounce");
         cudaDeviceSynchronize();

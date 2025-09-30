@@ -1,4 +1,4 @@
-#include "intersections.h"
+﻿#include "intersections.h"
 
 __host__ __device__ float boxIntersectionTest(
     Geom box,
@@ -108,12 +108,65 @@ __host__ __device__ float sphereIntersectionTest(
     return glm::length(r.origin - intersectionPoint);
 }
 
-//__host__ __device__ float meshIntersectionTest(
-//    Geom sphere,
-//    Ray r,
-//    glm::vec3& intersectionPoint,
-//    glm::vec3& normal,
-//    bool& outside)
-//{
-//
-//}
+__host__ __device__ float meshIntersectionTest(
+    Geom mesh,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside,
+    Triangle* dev_triangles)
+{
+    // Transform ray into object space
+    glm::vec3 ro = multiplyMV(mesh.inverseTransform, glm::vec4(r.origin, 1.0f));
+    glm::vec3 rd = glm::normalize(multiplyMV(mesh.inverseTransform, glm::vec4(r.direction, 0.0f)));
+
+    float t_min = 1e38f;
+    glm::vec3 bestPoint(0.f);
+    glm::vec3 bestNormal(0.f);
+    bool found = false;
+
+    for (int i = mesh.triangleStart; i < mesh.triangleEnd; i++)
+    {
+        const Triangle& tri = dev_triangles[i];
+
+        glm::vec3 e1 = tri.v1 - tri.v0;
+        glm::vec3 e2 = tri.v2 - tri.v0;
+
+        glm::vec3 pvec = glm::cross(rd, e2);
+        float det = glm::dot(e1, pvec);
+
+        if (fabs(det) < 1e-8f) continue;
+
+        float invDet = 1.0f / det;
+
+        glm::vec3 tvec = ro - tri.v0;
+
+        float u = glm::dot(tvec, pvec) * invDet;
+        if (u < 0.0f || u > 1.0f) continue;
+
+        glm::vec3 qvec = glm::cross(tvec, e1);
+
+        float v = glm::dot(rd, qvec) * invDet;
+        if (v < 0.0f || u + v > 1.0f) continue;
+
+        float t = glm::dot(e2, qvec) * invDet;
+        if (t > 1e-6f && t < t_min) {
+            t_min = t;
+            bestPoint = ro + t * rd;
+
+            float w = 1.0f - u - v;
+            bestNormal = glm::normalize(w * tri.n0 + u * tri.n1 + v * tri.n2);
+            found = true;
+        }
+    }
+
+    if (!found) return -1.f;
+
+    // Transform back to world space
+    intersectionPoint = multiplyMV(mesh.transform, glm::vec4(bestPoint, 1.0f));
+    normal = glm::normalize(multiplyMV(mesh.invTranspose, glm::vec4(bestNormal, 0.0f)));
+
+    outside = (glm::dot(r.direction, normal) < 0.0f);
+
+    return glm::length(r.origin - intersectionPoint);
+}
