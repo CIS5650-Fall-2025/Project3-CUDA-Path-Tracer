@@ -108,12 +108,69 @@ __host__ __device__ float sphereIntersectionTest(
     return glm::length(r.origin - intersectionPoint);
 }
 
-//__host__ __device__ float meshIntersectionTest(
-//    Geom sphere,
-//    Ray r,
-//    glm::vec3& intersectionPoint,
-//    glm::vec3& normal,
-//    bool& outside)
-//{
-//
-//}
+__host__ __device__ float meshIntersectionTest(
+    Geom mesh,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside,
+    Triangle* dev_triangles)
+{
+
+    glm::vec3 ro = multiplyMV(mesh.inverseTransform, glm::vec4(r.origin, 1.0f));
+    glm::vec3 rd = glm::normalize(multiplyMV(mesh.inverseTransform, glm::vec4(r.direction, 0.0f)));
+
+    float t_min = FLT_MAX;
+    glm::vec3 hitPoint(0.f);
+    glm::vec3 hitNormal(0.f);
+    bool found = false;
+    float EPSILON = 0.0001f;
+
+    for (int i = mesh.triStart; i < mesh.triEnd; i++) {
+        const Triangle& tri = dev_triangles[i];
+
+        glm::vec3 A = tri.v0;
+        glm::vec3 B = tri.v1;
+        glm::vec3 C = tri.v2;
+
+        glm::vec3 N = glm::normalize(glm::cross(B - A, C - A));
+
+        float denom = glm::dot(N, rd);
+        if (fabs(denom) < EPSILON) continue; // ray parallel to plane
+
+        float t = glm::dot(N, A - ro) / denom;
+        if (t <= EPSILON) continue; // intersect behind ray origin
+
+        glm::vec3 P = ro + t * rd;
+
+        //Barycentric coordinates
+        float areaABC = glm::length(glm::cross(B - A, C - A));
+
+        float areaPBC = glm::length(glm::cross(B - P, C - P));
+        float areaPCA = glm::length(glm::cross(C - P, A - P));
+        float areaPAB = glm::length(glm::cross(A - P, B - P));
+
+        float alpha = areaPBC / areaABC;
+        float beta = areaPCA / areaABC;
+        float gamma = areaPAB / areaABC;
+
+        if (alpha >= -EPSILON && beta >= -EPSILON && gamma >= -EPSILON && alpha <= 1.0f + EPSILON && beta <= 1.0f + EPSILON && gamma <= 1.0f + EPSILON && fabs(alpha + beta + gamma - 1.0f) <= EPSILON)
+        {
+            if (t < t_min) {
+                t_min = t;
+                hitPoint = P;
+                hitNormal = glm::normalize(alpha * tri.n0 + beta * tri.n1 + gamma * tri.n2);
+                found = true;
+            }
+        }
+    }
+
+    if (!found) return -1.f;
+    
+    intersectionPoint = multiplyMV(mesh.transform, glm::vec4(hitPoint, 1.0f));
+    normal = glm::normalize(multiplyMV(mesh.invTranspose, glm::vec4(hitNormal, 0.0f)));
+
+    outside = (glm::dot(r.direction, normal) < 0.0f);
+
+    return glm::length(r.origin - intersectionPoint);
+}
