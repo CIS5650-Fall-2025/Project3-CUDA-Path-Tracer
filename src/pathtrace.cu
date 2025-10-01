@@ -98,6 +98,7 @@ static int* dev_indices = NULL;
 static PathSegment* dev_paths_temp = NULL;
 static int* dev_materialIDs = NULL;
 static Triangle* dev_meshTriangles = NULL;
+static float lenseRadius = 0.9f;
 
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
@@ -175,7 +176,7 @@ __host__ __device__ inline float gaussianWeight(float x, float y)
 * motion blur - jitter rays "in time"
 * lens effect - jitter ray origin positions based on a lens
 */
-__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments)
+__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments, float lenseRadius)
 {
     int x = (blockIdx.x * blockDim.x) + threadIdx.x;
     int y = (blockIdx.y * blockDim.y) + threadIdx.y;
@@ -198,10 +199,21 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         float newX = x + 0.5f + xOffset;
         float newY = y + 0.5f + yOffset;
 
-        segment.ray.direction = glm::normalize(cam.view
-            - cam.right * cam.pixelLength.x * ((float)newX - (float)cam.resolution.x * 0.5f)
-            - cam.up * cam.pixelLength.y * ((float)newY - (float)cam.resolution.y * 0.5f)
-        );
+        glm::vec3 pinholeDir = glm::normalize(cam.view - cam.right * cam.pixelLength.x * ((float)newX - (float)cam.resolution.x * 0.5f) - cam.up * cam.pixelLength.y * ((float)newY - (float)cam.resolution.y * 0.5f));
+        glm::vec3 rayOrigin = cam.position;
+
+        float focalDist = glm::length(cam.lookAt - cam.position);
+        float ft = focalDist / glm::dot(cam.view, pinholeDir);
+        glm::vec3 focusPoint = rayOrigin + pinholeDir * ft;
+
+        float r = sqrtf(u01(rng));
+        float theta = 2.f * PI * u01(rng);
+        float dx = r * cosf(theta);
+        float dy = r * sinf(theta);
+
+        glm::vec3 lensOffset = cam.right * (dx * lenseRadius) + cam.up * (dy * lenseRadius);
+        segment.ray.origin = rayOrigin + lensOffset;
+        segment.ray.direction = glm::normalize(focusPoint - segment.ray.origin);
 
         segment.pixelIndex = index;
         segment.remainingBounces = traceDepth;
@@ -331,7 +343,9 @@ __global__ void shadeMaterial(
             // like what you would expect from shading in a rasterizer like OpenGL.
             // TODO: replace this! you should be able to start with basically a one-liner
             else {
+
                 scatterRay(pathSegments[idx], intersection.intersectPoint,intersection.surfaceNormal,material, rng);
+
             }
             // If there was no intersection, color the ray black.
             // Lots of renderers use 4 channel color, RGBA, where A = alpha, often
@@ -468,7 +482,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     // TODO: perform one iteration of path tracing
 
-    generateRayFromCamera << <blocksPerGrid2d, blockSize2d >> > (cam, iter, traceDepth, dev_paths);
+    generateRayFromCamera << <blocksPerGrid2d, blockSize2d >> > (cam, iter, traceDepth, dev_paths, lenseRadius);
     checkCUDAError("generate camera ray");
 
     int depth = 0;

@@ -64,12 +64,13 @@ __host__ __device__ inline bool russianRoulette(
         return true;
     }
 
-    float maxChannel = glm::max(pathSegment.color.x, glm::max(pathSegment.color.y, pathSegment.color.z));
-    float p = glm::clamp(maxChannel, 0.05f, 1.f);
+    float luminance = dot(pathSegment.color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+    float p = glm::clamp(luminance, 0.05f, 1.f);
 
     if (u01(rng) > p)
     {
         pathSegment.remainingBounces = 0;
+        pathSegment.color = glm::vec3(0.0f);
         return false;
     }
 
@@ -88,12 +89,14 @@ __host__ __device__ void scatterRay(
     // TODO: implement this.
     // A basic implementation of pure-diffuse shading will just call the
     // calculateRandomDirectionInHemisphere defined above.
+
+    thrust::uniform_real_distribution<float> u01(0, 1);
+    if (!russianRoulette(pathSegment, rng, u01)) return;
     pathSegment.remainingBounces--;
     if (pathSegment.remainingBounces <= 0) {
         pathSegment.color = glm::vec3(0.f);
         return;
     }
-    thrust::uniform_real_distribution<float> u01(0, 1);
 
     glm::vec3 inDir = glm::normalize(pathSegment.ray.direction);
     bool entering = glm::dot(inDir, normal) < 0.f;
@@ -113,8 +116,8 @@ __host__ __device__ void scatterRay(
             glm::vec3 reflectedDir = glm::reflect(inDir, N);
             pathSegment.ray.direction = glm::normalize(reflectedDir);
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
-            pathSegment.color *= m.specular.color;
-            if (!russianRoulette(pathSegment, rng, u01)) return;
+            pathSegment.color *= m.specular.color;/*
+            if (!russianRoulette(pathSegment, rng, u01)) return;*/
         }
         else {
             glm::vec3 refractedDir = glm::refract(inDir, N, eta);
@@ -123,7 +126,7 @@ __host__ __device__ void scatterRay(
                 pathSegment.ray.direction = refractedDir;
                 pathSegment.ray.origin = intersect + 0.01f * refractedDir;
                 pathSegment.color *= m.color;
-                if (!russianRoulette(pathSegment, rng, u01)) return;
+               // if (!russianRoulette(pathSegment, rng, u01)) return;
             }
             else {
                 // Fallback: absorb
@@ -147,7 +150,7 @@ __host__ __device__ void scatterRay(
             pathSegment.ray.direction = outDir;
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
             pathSegment.color *= m.specular.color;
-            if (!russianRoulette(pathSegment, rng, u01)) return;
+            //if (!russianRoulette(pathSegment, rng, u01)) return;
             return;
         }
         else {
@@ -161,5 +164,5 @@ __host__ __device__ void scatterRay(
     pathSegment.ray.direction = glm::normalize(outDir);
     pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
     pathSegment.color *= m.color;
-    if (!russianRoulette(pathSegment, rng, u01)) return;
+    //if (!russianRoulette(pathSegment, rng, u01)) return;
 }
