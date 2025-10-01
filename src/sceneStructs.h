@@ -105,6 +105,7 @@ struct PathSegment
     int pixelIndex;
     int remainingBounces;
     float weight;
+    int totalDepth;
 };
 
 // Use with a corresponding PathSegment to do:

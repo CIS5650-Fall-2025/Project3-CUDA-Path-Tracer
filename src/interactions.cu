@@ -51,6 +51,33 @@ __host__ __device__ inline float SchlickReflectance(float cosTheta, float eta) {
     return r0 + (1.f - r0) * powf(1.f - cosTheta, 5.f);
 }
 
+__host__ __device__ inline bool russianRoulette(
+    PathSegment& pathSegment,
+    thrust::default_random_engine& rng,
+    thrust::uniform_real_distribution<float>& u01)
+{
+    const int thresholdBounces = 3;
+
+    int currDepth = pathSegment.totalDepth - pathSegment.remainingBounces;
+    if (currDepth < thresholdBounces)
+    {
+        return true;
+    }
+
+    float maxChannel = glm::max(pathSegment.color.x, glm::max(pathSegment.color.y, pathSegment.color.z));
+    float p = glm::clamp(maxChannel, 0.05f, 1.f);
+
+    if (u01(rng) > p)
+    {
+        pathSegment.remainingBounces = 0;
+        return false;
+    }
+
+    pathSegment.color /= p;
+    return true;
+}
+
+
 __host__ __device__ void scatterRay(
     PathSegment & pathSegment,
     glm::vec3 intersect,
@@ -87,6 +114,7 @@ __host__ __device__ void scatterRay(
             pathSegment.ray.direction = glm::normalize(reflectedDir);
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
             pathSegment.color *= m.specular.color;
+            if (!russianRoulette(pathSegment, rng, u01)) return;
         }
         else {
             glm::vec3 refractedDir = glm::refract(inDir, N, eta);
@@ -95,6 +123,7 @@ __host__ __device__ void scatterRay(
                 pathSegment.ray.direction = refractedDir;
                 pathSegment.ray.origin = intersect + 0.01f * refractedDir;
                 pathSegment.color *= m.color;
+                if (!russianRoulette(pathSegment, rng, u01)) return;
             }
             else {
                 // Fallback: absorb
@@ -118,6 +147,7 @@ __host__ __device__ void scatterRay(
             pathSegment.ray.direction = outDir;
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
             pathSegment.color *= m.specular.color;
+            if (!russianRoulette(pathSegment, rng, u01)) return;
             return;
         }
         else {
@@ -131,4 +161,5 @@ __host__ __device__ void scatterRay(
     pathSegment.ray.direction = glm::normalize(outDir);
     pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
     pathSegment.color *= m.color;
+    if (!russianRoulette(pathSegment, rng, u01)) return;
 }
