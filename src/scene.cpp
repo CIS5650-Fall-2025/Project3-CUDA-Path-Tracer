@@ -207,8 +207,20 @@ void Scene::loadFromJSON(const std::string& jsonName)
                 meshTriangles.insert(meshTriangles.end(), tris.begin(), tris.end());
                 int triEnd = meshTriangles.size();
 
+                glm::vec3 boxMin(std::numeric_limits<float>::max());
+                glm::vec3 boxMax(std::numeric_limits<float>::min());
+                for (const Triangle& tri : tris) {
+                    const glm::vec3 triMin = glm::min(glm::min(tri.v0, tri.v1), tri.v2);
+                    const glm::vec3 triMax = glm::max(glm::max(tri.v0, tri.v1), tri.v2);
+                    boxMin = glm::min(boxMin, triMin);
+                    boxMax = glm::max(boxMax, triMax);
+                }
+
                 newGeom.triStart = triStart;
                 newGeom.triEnd = triEnd;
+                newGeom.bboxMin = boxMin;
+                newGeom.bboxMax = boxMax;
+                newGeom.hasBoundingBox = !tris.empty();
             }
         }
         newGeom.materialid = MatNameToID[p["MATERIAL"]];

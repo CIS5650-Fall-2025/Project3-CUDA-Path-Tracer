@@ -108,6 +108,51 @@ __host__ __device__ float sphereIntersectionTest(
     return glm::length(r.origin - intersectionPoint);
 }
 
+__host__ __device__ bool intersectsAABB(
+    const glm::vec3& bboxMin,
+    const glm::vec3& bboxMax,
+    const glm::vec3& ro,
+    const glm::vec3& rd)
+{
+    float tmin = (bboxMin.x - ro.x) / rd.x;
+    float tmax = (bboxMax.x - ro.x) / rd.x;
+    if (tmin > tmax) {
+        float tmp = tmin;
+        tmin = tmax;
+        tmax = tmp;
+    }
+
+    float tymin = (bboxMin.y - ro.y) / rd.y;
+    float tymax = (bboxMax.y - ro.y) / rd.y;
+    if (tymin > tymax) {
+        float tmp = tymin;
+        tymin = tymax;
+        tymax = tmp;
+    }
+
+    if ((tmin > tymax) || (tymin > tmax)) {
+        return false;
+    }
+    if (tymin > tmin) tmin = tymin;
+    if (tymax < tmax) tmax = tymax;
+
+    float tzmin = (bboxMin.z - ro.z) / rd.z;
+    float tzmax = (bboxMax.z - ro.z) / rd.z;
+    if (tzmin > tzmax) {
+        float tmp = tzmin;
+        tzmin = tzmax;
+        tzmax = tmp;
+    }
+
+    if ((tmin > tzmax) || (tzmin > tmax)) {
+        return false;
+    }
+    if (tzmin > tmin) tmin = tzmin;
+    if (tzmax < tmax) tmax = tzmax;
+
+    return tmax >= glm::max(tmin, 0.0f);
+}
+
 __host__ __device__ float meshIntersectionTest(
     Geom mesh,
     Ray r,
@@ -119,6 +164,12 @@ __host__ __device__ float meshIntersectionTest(
 
     glm::vec3 ro = multiplyMV(mesh.inverseTransform, glm::vec4(r.origin, 1.0f));
     glm::vec3 rd = glm::normalize(multiplyMV(mesh.inverseTransform, glm::vec4(r.direction, 0.0f)));
+
+    if (mesh.hasBoundingBox) {
+        if (!intersectsAABB(mesh.bboxMin, mesh.bboxMax, ro, rd)) {
+            return -1.f;
+        }
+    }
 
     float t_min = FLT_MAX;
     glm::vec3 hitPoint(0.f);

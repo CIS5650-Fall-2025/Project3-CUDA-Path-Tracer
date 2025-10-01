@@ -60,6 +60,9 @@ struct Geom
 
     int triStart = -1;
     int triEnd = -1;
+    glm::vec3 bboxMin = glm::vec3(0.0f);
+    glm::vec3 bboxMax = glm::vec3(0.0f);
+    bool hasBoundingBox = false;
 };
 
 struct Material
