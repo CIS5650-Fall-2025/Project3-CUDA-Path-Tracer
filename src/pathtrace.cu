@@ -98,6 +98,8 @@ static int* dev_indices = NULL;
 static PathSegment* dev_paths_temp = NULL;
 static int* dev_materialIDs = NULL;
 static Triangle* dev_meshTriangles = NULL;
+static BvhNode* dev_bvhNodes = NULL;
+static int* dev_bvhTriIndices = NULL;
 static float lenseRadius = 0.9f;
 
 void InitDataContainer(GuiDataContainer* imGuiData)
@@ -140,6 +142,18 @@ void pathtraceInit(Scene* scene)
         cudaMemcpy(dev_meshTriangles, scene->meshTriangles.data(), scene->meshTriangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice);
     }
 
+#if USE_BVH
+    if (!scene->bvhNodes.empty()) {
+        cudaMalloc(&dev_bvhNodes, scene->bvhNodes.size() * sizeof(BvhNode));
+        cudaMemcpy(dev_bvhNodes, scene->bvhNodes.data(), scene->bvhNodes.size() * sizeof(BvhNode), cudaMemcpyHostToDevice);
+    }
+
+    if (!scene->bvhTriIndices.empty()) {
+        cudaMalloc(&dev_bvhTriIndices, scene->bvhTriIndices.size() * sizeof(int));
+        cudaMemcpy(dev_bvhTriIndices, scene->bvhTriIndices.data(), scene->bvhTriIndices.size() * sizeof(int), cudaMemcpyHostToDevice);
+    }
+#endif
+
     checkCUDAError("pathtraceInit");
 }
 
@@ -156,6 +170,10 @@ void pathtraceFree()
     cudaFree(dev_paths_temp);
     cudaFree(dev_materialIDs);
     cudaFree(dev_meshTriangles);
+#if USE_BVH
+    cudaFree(dev_bvhNodes);
+    cudaFree(dev_bvhTriIndices);
+#endif
 
     checkCUDAError("pathtraceFree");
 }
@@ -234,9 +252,17 @@ __global__ void computeIntersections(
     Geom* geoms,
     int geoms_size,
     ShadeableIntersection* intersections,
-    Triangle* dev_triangles)
+    Triangle* dev_triangles,
+    const BvhNode* bvhNodes,
+    const int* bvhTriIndices)
 {
     int path_index = blockIdx.x * blockDim.x + threadIdx.x;
+
+#if !USE_BVH
+    (void)bvhNodes;
+    (void)bvhTriIndices;
+#endif
+
 
     if (path_index < num_paths)
     {
@@ -268,7 +294,7 @@ __global__ void computeIntersections(
             }
             // TODO: add more intersection tests here... triangle? metaball? CSG?
             else {
-                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles);
+                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices);
             }
 
             // Compute the minimum t from the intersection tests to determine what
@@ -500,6 +526,15 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
         // tracing
         dim3 numblocksPathSegmentTracing = (num_paths + blockSize1d - 1) / blockSize1d;
+
+#if USE_BVH
+        const BvhNode* activeBvhNodes = dev_bvhNodes;
+        const int* activeBvhTriIndices = dev_bvhTriIndices;
+#else
+        const BvhNode* activeBvhNodes = nullptr;
+        const int* activeBvhTriIndices = nullptr;
+#endif
+
         computeIntersections<<<numblocksPathSegmentTracing, blockSize1d>>> (
             depth,
             num_paths,
@@ -507,7 +542,9 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             dev_geoms,
             hst_scene->geoms.size(),
             dev_intersections,
-            dev_meshTriangles
+            dev_meshTriangles,
+            dev_bvhNodes,
+            dev_bvhTriIndices
         );
         checkCUDAError("trace one bounce");
         cudaDeviceSynchronize();

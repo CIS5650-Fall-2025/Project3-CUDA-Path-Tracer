@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+#ifndef USE_BVH
+#define USE_BVH 1
+#endif
+
 #define BACKGROUND_COLOR (glm::vec3(0.0f))
 
 enum GeomType
@@ -63,6 +67,12 @@ struct Geom
     glm::vec3 bboxMin = glm::vec3(0.0f);
     glm::vec3 bboxMax = glm::vec3(0.0f);
     bool hasBoundingBox = false;
+
+    int bvhNodeStart = -1;
+    int bvhNodeCount = 0;
+    int bvhRoot = -1;
+    int bvhTriStart = -1;
+    int bvhTriCount = 0;
 };
 
 struct Material
@@ -120,4 +130,14 @@ struct ShadeableIntersection
   glm::vec3 surfaceNormal;
   int materialId;
   glm::vec3 intersectPoint;
+};
+
+struct BvhNode
+{
+    glm::vec3 bboxMin;
+    glm::vec3 bboxMax;
+    int left = -1;
+    int right = -1;
+    int triStart = -1;
+    int triCount = 0;
 };

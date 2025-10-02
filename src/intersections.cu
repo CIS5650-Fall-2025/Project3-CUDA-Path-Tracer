@@ -1,5 +1,7 @@
 #include "intersections.h"
 
+#include <cmath>
+
 __host__ __device__ float boxIntersectionTest(
     Geom box,
     Ray r,
@@ -55,6 +57,7 @@ __host__ __device__ float boxIntersectionTest(
 
     return -1;
 }
+
 
 __host__ __device__ float sphereIntersectionTest(
     Geom sphere,
@@ -153,14 +156,65 @@ __host__ __device__ bool intersectsAABB(
     return tmax >= glm::max(tmin, 0.0f);
 }
 
+__host__ __device__ void testTriangleIntersection(
+    const Triangle& tri,
+    const glm::vec3& ro,
+    const glm::vec3& rd,
+    float& t_min,
+    glm::vec3& hitPoint,
+    glm::vec3& hitNormal,
+    bool& found,
+    const float EPSILON)
+{
+    const glm::vec3 A = tri.v0;
+    const glm::vec3 B = tri.v1;
+    const glm::vec3 C = tri.v2;
+
+    const glm::vec3 N = glm::normalize(glm::cross(B - A, C - A));
+    float denom = glm::dot(N, rd);
+    if (fabsf(denom) < EPSILON) return;
+
+    float t = glm::dot(N, A - ro) / denom;
+    if (t <= EPSILON || t >= t_min) return;
+
+    const glm::vec3 P = ro + t * rd;
+
+    const float areaABC = glm::length(glm::cross(B - A, C - A));
+    if (areaABC <= EPSILON) return;
+    const float areaPBC = glm::length(glm::cross(B - P, C - P));
+    const float areaPCA = glm::length(glm::cross(C - P, A - P));
+    const float areaPAB = glm::length(glm::cross(A - P, B - P));
+
+    const float alpha = areaPBC / areaABC;
+    const float beta = areaPCA / areaABC;
+    const float gamma = areaPAB / areaABC;
+
+    if (alpha >= -EPSILON && beta >= -EPSILON && gamma >= -EPSILON &&
+        alpha <= 1.0f + EPSILON && beta <= 1.0f + EPSILON && gamma <= 1.0f + EPSILON &&
+        fabsf(alpha + beta + gamma - 1.0f) <= EPSILON)
+    {
+        t_min = t;
+        hitPoint = P;
+        hitNormal = glm::normalize(alpha * tri.n0 + beta * tri.n1 + gamma * tri.n2);
+        found = true;
+    }
+}
+
 __host__ __device__ float meshIntersectionTest(
     Geom mesh,
     Ray r,
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside,
-    Triangle* dev_triangles)
+    Triangle* dev_triangles,
+    const BvhNode* bvhNodes,
+    const int* bvhTriIndices)
 {
+    if (dev_triangles == nullptr)
+    {
+        return -1.f;
+    }
+
 
     glm::vec3 ro = multiplyMV(mesh.inverseTransform, glm::vec4(r.origin, 1.0f));
     glm::vec3 rd = glm::normalize(multiplyMV(mesh.inverseTransform, glm::vec4(r.direction, 0.0f)));
@@ -175,44 +229,68 @@ __host__ __device__ float meshIntersectionTest(
     glm::vec3 hitPoint(0.f);
     glm::vec3 hitNormal(0.f);
     bool found = false;
-    float EPSILON = 0.0001f;
+    const float EPSILON = 0.0001f;
 
-    for (int i = mesh.triStart; i < mesh.triEnd; i++) {
-        const Triangle& tri = dev_triangles[i];
+#if USE_BVH
+    if (mesh.bvhRoot >= 0 && bvhNodes != nullptr && bvhTriIndices != nullptr)
+    {
+        int stack[128];
+        int stackPtr = 0;
+        stack[stackPtr++] = mesh.bvhRoot;
 
-        glm::vec3 A = tri.v0;
-        glm::vec3 B = tri.v1;
-        glm::vec3 C = tri.v2;
-
-        glm::vec3 N = glm::normalize(glm::cross(B - A, C - A));
-
-        float denom = glm::dot(N, rd);
-        if (fabs(denom) < EPSILON) continue; // ray parallel to plane
-
-        float t = glm::dot(N, A - ro) / denom;
-        if (t <= EPSILON) continue; // intersect behind ray origin
-
-        glm::vec3 P = ro + t * rd;
-
-        //Barycentric coordinates
-        float areaABC = glm::length(glm::cross(B - A, C - A));
-
-        float areaPBC = glm::length(glm::cross(B - P, C - P));
-        float areaPCA = glm::length(glm::cross(C - P, A - P));
-        float areaPAB = glm::length(glm::cross(A - P, B - P));
-
-        float alpha = areaPBC / areaABC;
-        float beta = areaPCA / areaABC;
-        float gamma = areaPAB / areaABC;
-
-        if (alpha >= -EPSILON && beta >= -EPSILON && gamma >= -EPSILON && alpha <= 1.0f + EPSILON && beta <= 1.0f + EPSILON && gamma <= 1.0f + EPSILON && fabs(alpha + beta + gamma - 1.0f) <= EPSILON)
+        while (stackPtr > 0)
         {
-            if (t < t_min) {
-                t_min = t;
-                hitPoint = P;
-                hitNormal = glm::normalize(alpha * tri.n0 + beta * tri.n1 + gamma * tri.n2);
-                found = true;
+            int nodeIdx = stack[--stackPtr];
+            const BvhNode& node = bvhNodes[nodeIdx];
+
+            if (!intersectsAABB(node.bboxMin, node.bboxMax, ro, rd))
+            {
+                continue;
             }
+
+            if (node.triCount > 0)
+            {
+                for (int i = 0; i < node.triCount; ++i)
+                {
+                    testTriangleIntersection(
+                        dev_triangles[bvhTriIndices[node.triStart + i]],
+                        ro,
+                        rd,
+                        t_min,
+                        hitPoint,
+                        hitNormal,
+                        found,
+                        EPSILON);
+                }
+            }
+            else
+            {
+                if (node.left >= 0 && stackPtr < 128)
+                {
+                    stack[stackPtr++] = node.left;
+                }
+                if (node.right >= 0 && stackPtr < 128)
+                {
+                    stack[stackPtr++] = node.right;
+                }
+            }
+        }
+
+    }
+    else
+#endif
+    {
+        for (int i = mesh.triStart; i < mesh.triEnd; ++i)
+        {
+            testTriangleIntersection(
+                dev_triangles[i],
+                ro,
+                rd,
+                t_min,
+                hitPoint,
+                hitNormal,
+                found,
+                EPSILON);
         }
     }
 

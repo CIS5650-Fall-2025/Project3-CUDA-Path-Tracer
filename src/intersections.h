@@ -72,10 +72,18 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& normal,
     bool& outside);
 
+__host__ __device__ bool intersectsAABB(
+    const glm::vec3& bboxMin,
+    const glm::vec3& bboxMax,
+    const glm::vec3& ro,
+    const glm::vec3& rd);
+
 __host__ __device__ float meshIntersectionTest(
     Geom mesh,
     Ray r,
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside,
-    Triangle* dev_triangles);
+    Triangle* dev_triangles,
+    const BvhNode* bvhNodes,
+    const int* bvhTriIndices);

@@ -13,9 +13,123 @@
 #include <iostream>
 #include <string>
 #include <unordered_map>
+#include <algorithm>
+#include <limits>
 
 using namespace std;
 using json = nlohmann::json;
+
+#if USE_BVH
+namespace
+{
+    constexpr int BVH_LEAF_TRIANGLE_COUNT = 4;
+
+    glm::vec3 triangleCentroid(const Triangle& tri)
+    {
+        return (tri.v0 + tri.v1 + tri.v2) / 3.0f;
+    }
+
+    void computeBounds(
+        const std::vector<Triangle>& triangles,
+        const std::vector<int>& indices,
+        int start,
+        int end,
+        glm::vec3& outMin,
+        glm::vec3& outMax)
+    {
+        glm::vec3 bmin(std::numeric_limits<float>::max());
+        glm::vec3 bmax(std::numeric_limits<float>::lowest());
+        for (int i = start; i < end; ++i)
+        {
+            const Triangle& tri = triangles[indices[i]];
+            bmin = glm::min(bmin, glm::min(glm::min(tri.v0, tri.v1), tri.v2));
+            bmax = glm::max(bmax, glm::max(glm::max(tri.v0, tri.v1), tri.v2));
+        }
+        outMin = bmin;
+        outMax = bmax;
+    }
+
+    void computeCentroidBounds(
+        const std::vector<Triangle>& triangles,
+        const std::vector<int>& indices,
+        int start,
+        int end,
+        glm::vec3& outMin,
+        glm::vec3& outMax)
+    {
+        glm::vec3 cmin(std::numeric_limits<float>::max());
+        glm::vec3 cmax(std::numeric_limits<float>::lowest());
+        for (int i = start; i < end; ++i)
+        {
+            const glm::vec3 centroid = triangleCentroid(triangles[indices[i]]);
+            cmin = glm::min(cmin, centroid);
+            cmax = glm::max(cmax, centroid);
+        }
+        outMin = cmin;
+        outMax = cmax;
+    }
+
+    int buildMeshBVH(
+        const std::vector<Triangle>& triangles,
+        std::vector<int>& triIndices,
+        int start,
+        int end,
+        std::vector<BvhNode>& outNodes)
+    {
+        BvhNode node;
+        node.left = -1;
+        node.right = -1;
+        node.triStart = start;
+        node.triCount = end - start;
+
+        computeBounds(triangles, triIndices, start, end, node.bboxMin, node.bboxMax);
+
+        int nodeIndex = static_cast<int>(outNodes.size());
+        outNodes.push_back(node);
+
+        if (node.triCount <= BVH_LEAF_TRIANGLE_COUNT)
+        {
+            return nodeIndex;
+        }
+
+        glm::vec3 centroidMin, centroidMax;
+        computeCentroidBounds(triangles, triIndices, start, end, centroidMin, centroidMax);
+        glm::vec3 extent = centroidMax - centroidMin;
+        int axis = 0;
+        if (extent.y > extent.x && extent.y >= extent.z) axis = 1;
+        else if (extent.z > extent.x && extent.z >= extent.y) axis = 2;
+
+        float splitPos = 0.5f * (centroidMin[axis] + centroidMax[axis]);
+
+        int mid = start;
+        for (int i = start; i < end; ++i)
+        {
+            const glm::vec3 centroid = triangleCentroid(triangles[triIndices[i]]);
+            if (centroid[axis] < splitPos)
+            {
+                std::swap(triIndices[i], triIndices[mid]);
+                ++mid;
+            }
+        }
+
+        if (mid == start || mid == end)
+        {
+            mid = start + node.triCount / 2;
+        }
+
+        int leftChild = buildMeshBVH(triangles, triIndices, start, mid, outNodes);
+        int rightChild = buildMeshBVH(triangles, triIndices, mid, end, outNodes);
+
+        outNodes[nodeIndex].left = leftChild;
+        outNodes[nodeIndex].right = rightChild;
+        outNodes[nodeIndex].triStart = -1;
+        outNodes[nodeIndex].triCount = 0;
+
+        return nodeIndex;
+    }
+}
+#endif
+
 
 
 Scene::Scene(string filename)
@@ -208,7 +322,7 @@ void Scene::loadFromJSON(const std::string& jsonName)
                 int triEnd = meshTriangles.size();
 
                 glm::vec3 boxMin(std::numeric_limits<float>::max());
-                glm::vec3 boxMax(std::numeric_limits<float>::min());
+                glm::vec3 boxMax(-std::numeric_limits<float>::max());
                 for (const Triangle& tri : tris) {
                     const glm::vec3 triMin = glm::min(glm::min(tri.v0, tri.v1), tri.v2);
                     const glm::vec3 triMax = glm::max(glm::max(tri.v0, tri.v1), tri.v2);
@@ -221,6 +335,22 @@ void Scene::loadFromJSON(const std::string& jsonName)
                 newGeom.bboxMin = boxMin;
                 newGeom.bboxMax = boxMax;
                 newGeom.hasBoundingBox = !tris.empty();
+
+#if USE_BVH
+                if (!tris.empty()) {
+                    int nodeStart = static_cast<int>(bvhNodes.size());
+                    int triIdxStart = static_cast<int>(bvhTriIndices.size());
+                    for (int idx = triStart; idx < triEnd; ++idx) {
+                        bvhTriIndices.push_back(idx);
+                    }
+                    int rootIndex = buildMeshBVH(meshTriangles, bvhTriIndices, triIdxStart, triIdxStart + (triEnd - triStart), bvhNodes);
+                    newGeom.bvhNodeStart = nodeStart;
+                    newGeom.bvhNodeCount = static_cast<int>(bvhNodes.size()) - nodeStart;
+                    newGeom.bvhRoot = rootIndex;
+                    newGeom.bvhTriStart = triIdxStart;
+                    newGeom.bvhTriCount = triEnd - triStart;
+                }
+#endif
             }
         }
         newGeom.materialid = MatNameToID[p["MATERIAL"]];
