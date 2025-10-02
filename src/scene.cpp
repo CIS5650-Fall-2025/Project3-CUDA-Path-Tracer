@@ -20,8 +20,6 @@ using namespace std;
 using json = nlohmann::json;
 
 #if USE_BVH
-namespace
-{
     constexpr int BVH_LEAF_TRIANGLE_COUNT = 4;
 
     glm::vec3 triangleCentroid(const Triangle& tri)
@@ -127,7 +125,6 @@ namespace
 
         return nodeIndex;
     }
-}
 #endif
 
 
