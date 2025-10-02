@@ -203,8 +203,8 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         glm::vec3 rayOrigin = cam.position;
 
         float focalDist = glm::length(cam.lookAt - cam.position);
-        float ft = focalDist / glm::dot(cam.view, pinholeDir);
-        glm::vec3 focusPoint = rayOrigin + pinholeDir * ft;
+        float t = focalDist / glm::dot(cam.view, pinholeDir);
+        glm::vec3 focusPoint = rayOrigin + pinholeDir * t;
 
         float r = sqrtf(u01(rng));
         float theta = 2.f * PI * u01(rng);

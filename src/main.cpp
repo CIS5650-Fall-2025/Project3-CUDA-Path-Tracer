@@ -24,6 +24,8 @@
 #include <sstream>
 #include <string>
 
+#include <oidn/include/OpenImageDenoise/oidn.hpp>
+
 static std::string startTimeString;
 
 // For camera controls
