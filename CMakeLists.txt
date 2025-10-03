@@ -57,6 +57,8 @@ set(headers
     src/scene.h
     src/sceneStructs.h
     src/utilities.h
+    src/checkpoint.h
+    src/random.h
 )
 
 set(sources
@@ -69,6 +71,7 @@ set(sources
     src/interactions.cu
     src/scene.cpp
     src/utilities.cpp
+    src/checkpoint.cpp
 )
 
 set(imgui_headers
