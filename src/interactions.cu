@@ -116,8 +116,7 @@ __host__ __device__ void scatterRay(
             glm::vec3 reflectedDir = glm::reflect(inDir, N);
             pathSegment.ray.direction = glm::normalize(reflectedDir);
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
-            pathSegment.color *= m.specular.color;/*
-            if (!russianRoulette(pathSegment, rng, u01)) return;*/
+            pathSegment.color *= m.specular.color;
         }
         else {
             glm::vec3 refractedDir = glm::refract(inDir, N, eta);
@@ -126,7 +125,6 @@ __host__ __device__ void scatterRay(
                 pathSegment.ray.direction = refractedDir;
                 pathSegment.ray.origin = intersect + 0.01f * refractedDir;
                 pathSegment.color *= m.color;
-               // if (!russianRoulette(pathSegment, rng, u01)) return;
             }
             else {
                 // Fallback: absorb
@@ -150,7 +148,6 @@ __host__ __device__ void scatterRay(
             pathSegment.ray.direction = outDir;
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
             pathSegment.color *= m.specular.color;
-            //if (!russianRoulette(pathSegment, rng, u01)) return;
             return;
         }
         else {
@@ -159,10 +156,9 @@ __host__ __device__ void scatterRay(
             return;
         }
     }
-
+    //diffuse
     glm::vec3 outDir = calculateRandomDirectionInHemisphere(N, rng);
     pathSegment.ray.direction = glm::normalize(outDir);
     pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
     pathSegment.color *= m.color;
-    //if (!russianRoulette(pathSegment, rng, u01)) return;
 }

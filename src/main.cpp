@@ -23,8 +23,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
-#include <oidn/include/OpenImageDenoise/oidn.hpp>
 
 static std::string startTimeString;
 

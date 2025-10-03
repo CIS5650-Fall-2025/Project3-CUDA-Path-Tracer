@@ -22,6 +22,8 @@
 #include "intersections.h"
 #include "interactions.h"
 
+#include <oidn/include/OpenImageDenoise/oidn.hpp>
+
 #define ERRORCHECK 1
 
 #define SIGMA 0.8f //for gaussian
@@ -102,6 +104,16 @@ static BvhNode* dev_bvhNodes = NULL;
 static int* dev_bvhTriIndices = NULL;
 static float lenseRadius = 0.9f;
 
+//denoise 
+static oidn::DeviceRef device;
+static oidn::BufferRef colorBuf;
+static oidn::BufferRef normalBuf;
+static oidn::FilterRef filter;
+static oidn::FilterRef normalFilter;
+static glm::vec3* dev_normals;
+
+
+
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
     guiData = imGuiData;
@@ -142,6 +154,22 @@ void pathtraceInit(Scene* scene)
         cudaMemcpy(dev_meshTriangles, scene->meshTriangles.data(), scene->meshTriangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice);
     }
 
+    //denoise 
+
+    cudaMalloc(&dev_normals, pixelcount * sizeof(glm::vec3));
+    cudaMemset(dev_normals, 0, pixelcount * sizeof(glm::vec3));
+
+    device = oidn::newDevice(oidn::DeviceType::CUDA);
+    device.commit();
+
+    colorBuf = device.newBuffer(pixelcount * sizeof(glm::vec3));
+    normalBuf = device.newBuffer(pixelcount * sizeof(glm::vec3));
+    filter = device.newFilter("RT");
+    filter.setImage("color", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.set("hdr", true);
+    filter.commit();
+
 #if USE_BVH
     if (!scene->bvhNodes.empty()) {
         cudaMalloc(&dev_bvhNodes, scene->bvhNodes.size() * sizeof(BvhNode));
@@ -170,6 +198,7 @@ void pathtraceFree()
     cudaFree(dev_paths_temp);
     cudaFree(dev_materialIDs);
     cudaFree(dev_meshTriangles);
+    cudaFree(dev_normals);
 #if USE_BVH
     cudaFree(dev_bvhNodes);
     cudaFree(dev_bvhTriIndices);
@@ -237,7 +266,7 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         segment.remainingBounces = traceDepth;
         segment.totalDepth = traceDepth;
         segment.weight = weight;
-        
+        segment.firstHit = true;
     }
 }
 
@@ -446,6 +475,33 @@ void scan(int n, int* odata, const int* idata) {
     thrust::copy(d_out.begin(), d_out.end(), odata);
 }
 
+//denoise
+__global__ void gatherNormals(int num_paths, ShadeableIntersection* intersections, PathSegment* pathSegments, glm::vec3* dev_normals)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < num_paths)
+    {
+        if (!pathSegments[idx].firstHit)
+        {
+            ShadeableIntersection isect = intersections[idx];
+            if (isect.t > 0.f) {
+                dev_normals[pathSegments[idx].pixelIndex] += isect.surfaceNormal;
+                pathSegments[idx].firstHit = true;
+            }
+        }
+    }
+}
+
+__global__ void normalizeNormals(int n, glm::vec3* normals, int iter)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < n)
+    {
+        normals[idx] /= float(iter);
+    }
+}
+
+
 // Add the current iteration's output to the overall image
 __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iterationPaths)
 {
@@ -548,6 +604,17 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         );
         checkCUDAError("trace one bounce");
         cudaDeviceSynchronize();
+
+        if (depth == 0) {
+            dim3 numBlocksPixels = (num_paths + blockSize1d - 1) / blockSize1d;
+            gatherNormals << <numBlocksPixels, blockSize1d >> > (
+                num_paths,
+                dev_intersections,
+                dev_paths,
+                dev_normals
+                );
+        }
+
         depth++;
 
         // TODO:
@@ -653,6 +720,31 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     // Assemble this iteration and apply it to the image
     dim3 numBlocksPixels = (pixelcount + blockSize1d - 1) / blockSize1d;
     finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths);
+
+    //denoise
+    normalizeNormals << <numBlocksPixels, 128 >> > (pixelcount, dev_normals, iter);
+    cudaDeviceSynchronize();
+
+    cudaMemcpy(colorBuf.getData(), dev_image,
+        pixelcount * sizeof(glm::vec3),
+        cudaMemcpyDeviceToHost);
+
+    cudaMemcpy(normalBuf.getData(), dev_normals,
+        pixelcount * sizeof(glm::vec3),
+        cudaMemcpyDeviceToHost);
+
+    filter.execute();
+
+    const char* errorMessage;
+    if (device.getError(errorMessage) != oidn::Error::None)
+        std::cout << "Error: " << errorMessage << std::endl;
+
+    std::vector<glm::vec3> denoised(pixelcount);
+    memcpy(denoised.data(), colorBuf.getData(), pixelcount * sizeof(glm::vec3));
+
+    hst_scene->state.image = denoised;
+
+    cudaMemcpy(dev_image, denoised.data(), pixelcount * sizeof(glm::vec3), cudaMemcpyHostToDevice);
 
     ///////////////////////////////////////////////////////////////////////////
 

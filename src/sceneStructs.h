@@ -109,6 +109,8 @@ struct RenderState
     int traceDepth;
     std::vector<glm::vec3> image;
     std::string imageName;
+    std::vector<glm::vec3> albedoBuffer;
+    std::vector<glm::vec3> normalBuffer;
 };
 
 struct PathSegment
@@ -119,6 +121,9 @@ struct PathSegment
     int remainingBounces;
     float weight;
     int totalDepth;
+
+    //denoise
+    bool firstHit;  
 };
 
 // Use with a corresponding PathSegment to do:
