@@ -104,6 +104,25 @@ static BvhNode* dev_bvhNodes = NULL;
 static int* dev_bvhTriIndices = NULL;
 static float lenseRadius = 0.9f;
 
+__host__ __device__ inline glm::vec3 sampleSkybox(const glm::vec3& direction)
+{
+    glm::vec3 dir = glm::normalize(direction);
+    float up = glm::clamp(dir.y, -1.0f, 1.0f);
+
+    const glm::vec3 horizonColor(0.8f, 0.85f, 0.9f);
+    const glm::vec3 zenithColor(0.05f, 0.2f, 0.45f);
+    const glm::vec3 groundColor(0.25f, 0.22f, 0.18f);
+
+    if (up >= 0.0f)
+    {
+        float t = up;
+        return horizonColor * (1.0f - t) + zenithColor * t;
+    }
+
+    float t = -up;
+    return groundColor * t + horizonColor * (1.0f - t);
+}
+
 //denoise 
 static oidn::DeviceRef device;
 static oidn::BufferRef colorBuf;
@@ -180,13 +199,6 @@ void pathtraceInit(Scene* scene)
 
     filter = device.newFilter("RT");
 
-    filter.setImage("color", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
-    filter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
-    filter.setImage("albedo", albedoBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
-    filter.setImage("output", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
-    filter.set("hdr", true);
-    filter.set("cleanAux", true);
-    filter.commit();
 
     albedoFilter = device.newFilter("RT");
     albedoFilter.setImage("albedo", albedoBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
@@ -197,6 +209,15 @@ void pathtraceInit(Scene* scene)
     normalFilter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
     normalFilter.setImage("output", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
     normalFilter.commit();
+
+
+    filter.setImage("color", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.setImage("albedo", albedoBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.setImage("output", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.set("hdr", true);
+    filter.set("cleanAux", true);
+    filter.commit();
 
 
 #if USE_BVH
@@ -407,7 +428,8 @@ __global__ void shadeMaterial(
     PathSegment* pathSegments,
     Material* materials,
     glm::vec3* dev_normals,
-    glm::vec3* dev_albedo)
+    glm::vec3* dev_albedo,
+    int depth)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -433,20 +455,17 @@ __global__ void shadeMaterial(
             // If the material indicates that the object was a light, "light" the ray
             if (material.emittance > 0.0f) {
                 pathSegments[idx].color *= (materialColor * material.emittance);
+                if (depth == 1) {
+                    dev_normals[idx] += glm::vec3(0.f);
+                    dev_albedo[idx] += materialColor * material.emittance;
+                }
                 pathSegments[idx].remainingBounces = 0;
             }
             // Otherwise, do some pseudo-lighting computation. This is actually more
             // like what you would expect from shading in a rasterizer like OpenGL.
             // TODO: replace this! you should be able to start with basically a one-liner
             else {
-                scatterRay(pathSegments[idx], intersection.intersectPoint,intersection.surfaceNormal,material, rng);
-                glm::vec3 inDir = glm::normalize(pathSegments[idx].ray.direction);
-                bool entering = glm::dot(inDir, intersection.surfaceNormal) < 0.f;
-                glm::vec3 N = entering ? intersection.surfaceNormal : -intersection.surfaceNormal;
-                if (pathSegments[idx].totalDepth - pathSegments[idx].remainingBounces == 1) {
-                    dev_normals[pathSegments[idx].pixelIndex] += glm::normalize(N);
-                    dev_albedo[pathSegments[idx].pixelIndex] += pathSegments[idx].color;
-                }
+                scatterRay(pathSegments[idx], intersection.intersectPoint,intersection.surfaceNormal,material, rng, dev_normals, dev_albedo, idx, depth);
             }
             // If there was no intersection, color the ray black.
             // Lots of renderers use 4 channel color, RGBA, where A = alpha, often
@@ -454,7 +473,8 @@ __global__ void shadeMaterial(
             // This can be useful for post-processing and image compositing.
         }
         else {
-            pathSegments[idx].color = glm::vec3(0.0f);
+            glm::vec3 skyColor = sampleSkybox(pathSegments[idx].ray.direction);
+            pathSegments[idx].color *= skyColor;
             pathSegments[idx].remainingBounces = 0;
         }
     }
@@ -536,15 +556,6 @@ void scan(int n, int* odata, const int* idata) {
 //    }
 //}
 
-__global__ void normalizeNormals(int n, glm::vec3* normals, int iter)
-{
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < n)
-    {
-        normals[idx] /= float(iter);
-    }
-}
-
 __global__ void DenoiseGather(int nPaths, glm::vec3* image, glm::vec3* albedo ,glm::vec3* normals, glm::vec3* colorPtr, 
      glm::vec3* normal, glm::vec3* albedoPtr)
 {
@@ -567,8 +578,6 @@ __global__ void normalization(int nPaths, glm::vec3* normal, glm::vec3* albedo, 
     {
        
         normalPtr[index] = glm::normalize(normal[index]);
-        albedoPtr[index] = glm::normalize(albedo[index]);
-        
         
     }
 }
@@ -702,6 +711,18 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
         //sort by material
         bool sortByMaterial = SORTBYMATERIAL;
+        
+        shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
+            iter,
+            num_paths,
+            dev_intersections,
+            dev_paths,
+            dev_materials,
+            dev_normals,
+            dev_albedo,
+            depth
+        );
+
         if (sortByMaterial) {
             dim3 numblocksMaterial = (num_paths + blockSize1d - 1) / blockSize1d;
             kernSortByMaterial << <numblocksMaterial, blockSize1d >> > (
@@ -715,15 +736,6 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             cudaDeviceSynchronize();
         }
 
-        shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
-            iter,
-            num_paths,
-            dev_intersections,
-            dev_paths,
-            dev_materials,
-            dev_normals,
-            dev_albedo
-        );
         
         // TODO: should be based off stream compaction results.
        
@@ -798,11 +810,10 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths);
 
     //denoise
-
-    glm::vec3* colorPtr = (glm::vec3*)colorBuf.getData();
-    glm::vec3* normalPtr = (glm::vec3*)normalBuf.getData();
-    glm::vec3* albedoPtr = (glm::vec3*)albedoBuf.getData();
-    normalization << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_normals, dev_albedo, normalPtr, albedoPtr);
+    auto colorPtr = reinterpret_cast<glm::vec3*>(colorBuf.getData());
+    auto normalPtr = reinterpret_cast<glm::vec3*>(normalBuf.getData());
+    auto albedoPtr = reinterpret_cast<glm::vec3*>(albedoBuf.getData());
+    //normalization << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_normals, dev_albedo, normalPtr, albedoPtr);
 
     DenoiseGather << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_image, dev_albedo, dev_normals, colorPtr, normalPtr, albedoPtr);
 

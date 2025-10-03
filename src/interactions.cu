@@ -84,7 +84,11 @@ __host__ __device__ void scatterRay(
     glm::vec3 intersect,
     glm::vec3 normal,
     const Material &m,
-    thrust::default_random_engine &rng)
+    thrust::default_random_engine &rng,
+    glm::vec3* dev_normals,
+    glm::vec3* dev_albedo,
+    int idx,
+    int iter)
 {
     // TODO: implement this.
     // A basic implementation of pure-diffuse shading will just call the
@@ -117,6 +121,10 @@ __host__ __device__ void scatterRay(
             pathSegment.ray.direction = glm::normalize(reflectedDir);
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
             pathSegment.color *= m.specular.color;
+            if (iter == 1) {
+                dev_normals[pathSegment.pixelIndex] += N;
+                dev_albedo[pathSegment.pixelIndex] += m.specular.color;
+            }
         }
         else {
             glm::vec3 refractedDir = glm::refract(inDir, N, eta);
@@ -125,6 +133,10 @@ __host__ __device__ void scatterRay(
                 pathSegment.ray.direction = refractedDir;
                 pathSegment.ray.origin = intersect + 0.01f * refractedDir;
                 pathSegment.color *= m.color;
+                if (iter == 1) {
+                    dev_normals[pathSegment.pixelIndex] += N;
+                    dev_albedo[pathSegment.pixelIndex] += m.color;
+                }
             }
             else {
                 // Fallback: absorb
@@ -148,6 +160,10 @@ __host__ __device__ void scatterRay(
             pathSegment.ray.direction = outDir;
             pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
             pathSegment.color *= m.specular.color;
+            if (iter == 1) {
+                dev_normals[idx] += N;
+                dev_albedo[idx] += m.specular.color;
+            }
             return;
         }
         else {
@@ -161,4 +177,8 @@ __host__ __device__ void scatterRay(
     pathSegment.ray.direction = glm::normalize(outDir);
     pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
     pathSegment.color *= m.color;
+    if (iter == 1) {
+        dev_normals[idx] += N;
+        dev_albedo[idx] += m.color;
+    }
 }
