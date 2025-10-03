@@ -108,9 +108,14 @@ static float lenseRadius = 0.9f;
 static oidn::DeviceRef device;
 static oidn::BufferRef colorBuf;
 static oidn::BufferRef normalBuf;
+static oidn::BufferRef albedoBuf;
+static oidn::BufferRef outputBuf;
 static oidn::FilterRef filter;
 static oidn::FilterRef normalFilter;
+static oidn::FilterRef albedoFilter;
 static glm::vec3* dev_normals;
+static glm::vec3* dev_albedo;
+static glm::vec3* dev_denoised_image = NULL;
 
 
 
@@ -159,16 +164,40 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_normals, pixelcount * sizeof(glm::vec3));
     cudaMemset(dev_normals, 0, pixelcount * sizeof(glm::vec3));
 
+    cudaMalloc(&dev_albedo, pixelcount * sizeof(glm::vec3));
+    cudaMemset(dev_albedo, 0, pixelcount * sizeof(glm::vec3));
+
+    cudaMalloc(&dev_denoised_image, pixelcount * sizeof(glm::vec3));
+    cudaMemset(dev_denoised_image, 0, pixelcount * sizeof(glm::vec3));
+    
+
     device = oidn::newDevice(oidn::DeviceType::CUDA);
     device.commit();
 
     colorBuf = device.newBuffer(pixelcount * sizeof(glm::vec3));
     normalBuf = device.newBuffer(pixelcount * sizeof(glm::vec3));
+    albedoBuf = device.newBuffer(pixelcount * sizeof(glm::vec3));
+
     filter = device.newFilter("RT");
+
     filter.setImage("color", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
     filter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.setImage("albedo", albedoBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    filter.setImage("output", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
     filter.set("hdr", true);
+    filter.set("cleanAux", true);
     filter.commit();
+
+    albedoFilter = device.newFilter("RT");
+    albedoFilter.setImage("albedo", albedoBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    albedoFilter.setImage("output", albedoBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    albedoFilter.commit();
+
+    normalFilter = device.newFilter("RT");
+    normalFilter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    normalFilter.setImage("output", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
+    normalFilter.commit();
+
 
 #if USE_BVH
     if (!scene->bvhNodes.empty()) {
@@ -199,10 +228,20 @@ void pathtraceFree()
     cudaFree(dev_materialIDs);
     cudaFree(dev_meshTriangles);
     cudaFree(dev_normals);
+    cudaFree(dev_albedo);
+    cudaFree(dev_denoised_image);
 #if USE_BVH
     cudaFree(dev_bvhNodes);
     cudaFree(dev_bvhTriIndices);
 #endif
+    colorBuf.release();
+    normalBuf.release();
+    albedoBuf.release();
+    outputBuf.release();
+    normalFilter.release();
+    albedoFilter.release();
+    filter.release();
+    device.release();
 
     checkCUDAError("pathtraceFree");
 }
@@ -266,7 +305,7 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         segment.remainingBounces = traceDepth;
         segment.totalDepth = traceDepth;
         segment.weight = weight;
-        segment.firstHit = true;
+        segment.firstHit = false;
     }
 }
 
@@ -366,7 +405,9 @@ __global__ void shadeMaterial(
     int num_paths,
     ShadeableIntersection* shadeableIntersections,
     PathSegment* pathSegments,
-    Material* materials)
+    Material* materials,
+    glm::vec3* dev_normals,
+    glm::vec3* dev_albedo)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -398,9 +439,14 @@ __global__ void shadeMaterial(
             // like what you would expect from shading in a rasterizer like OpenGL.
             // TODO: replace this! you should be able to start with basically a one-liner
             else {
-
                 scatterRay(pathSegments[idx], intersection.intersectPoint,intersection.surfaceNormal,material, rng);
-
+                glm::vec3 inDir = glm::normalize(pathSegments[idx].ray.direction);
+                bool entering = glm::dot(inDir, intersection.surfaceNormal) < 0.f;
+                glm::vec3 N = entering ? intersection.surfaceNormal : -intersection.surfaceNormal;
+                if (pathSegments[idx].totalDepth - pathSegments[idx].remainingBounces == 1) {
+                    dev_normals[pathSegments[idx].pixelIndex] += glm::normalize(N);
+                    dev_albedo[pathSegments[idx].pixelIndex] += pathSegments[idx].color;
+                }
             }
             // If there was no intersection, color the ray black.
             // Lots of renderers use 4 channel color, RGBA, where A = alpha, often
@@ -476,21 +522,19 @@ void scan(int n, int* odata, const int* idata) {
 }
 
 //denoise
-__global__ void gatherNormals(int num_paths, ShadeableIntersection* intersections, PathSegment* pathSegments, glm::vec3* dev_normals)
-{
-    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < num_paths)
-    {
-        if (!pathSegments[idx].firstHit)
-        {
-            ShadeableIntersection isect = intersections[idx];
-            if (isect.t > 0.f) {
-                dev_normals[pathSegments[idx].pixelIndex] += isect.surfaceNormal;
-                pathSegments[idx].firstHit = true;
-            }
-        }
-    }
-}
+//__global__ void gatherNormals(int num_paths, ShadeableIntersection* intersections, PathSegment* pathSegments, glm::vec3* dev_normals)
+//{
+//    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+//    if (idx < num_paths)
+//    {
+//        ShadeableIntersection isect = intersections[idx];
+//        if (isect.t > 0.f) {
+//            dev_normals[pathSegments[idx].pixelIndex] += isect.surfaceNormal;
+//            pathSegments[idx].firstHit = true;
+//        }
+//       
+//    }
+//}
 
 __global__ void normalizeNormals(int n, glm::vec3* normals, int iter)
 {
@@ -498,6 +542,46 @@ __global__ void normalizeNormals(int n, glm::vec3* normals, int iter)
     if (idx < n)
     {
         normals[idx] /= float(iter);
+    }
+}
+
+__global__ void DenoiseGather(int nPaths, glm::vec3* image, glm::vec3* albedo ,glm::vec3* normals, glm::vec3* colorPtr, 
+     glm::vec3* normal, glm::vec3* albedoPtr)
+{
+    int index = (blockIdx.x * blockDim.x) + threadIdx.x;
+
+    if (index < nPaths)
+    {
+        
+        normal[index] = glm::normalize(normals[index]);
+        albedoPtr[index] = glm::normalize(albedo[index]);
+        colorPtr[index] = image[index];
+    }
+}
+
+__global__ void normalization(int nPaths, glm::vec3* normal, glm::vec3* albedo, glm::vec3* normalPtr, glm::vec3* albedoPtr)
+{
+    int index = (blockIdx.x * blockDim.x) + threadIdx.x;
+
+    if (index < nPaths)
+    {
+       
+        normalPtr[index] = glm::normalize(normal[index]);
+        albedoPtr[index] = glm::normalize(albedo[index]);
+        
+        
+    }
+}
+
+__global__ void DenoiseReverse(int nPaths, glm::vec3* image, glm::vec3* colorPtr)
+{
+    int index = (blockIdx.x * blockDim.x) + threadIdx.x;
+
+    if (index < nPaths)
+    {
+
+        image[index] = colorPtr[index];
+
     }
 }
 
@@ -605,16 +689,6 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         checkCUDAError("trace one bounce");
         cudaDeviceSynchronize();
 
-        if (depth == 0) {
-            dim3 numBlocksPixels = (num_paths + blockSize1d - 1) / blockSize1d;
-            gatherNormals << <numBlocksPixels, blockSize1d >> > (
-                num_paths,
-                dev_intersections,
-                dev_paths,
-                dev_normals
-                );
-        }
-
         depth++;
 
         // TODO:
@@ -646,7 +720,9 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             num_paths,
             dev_intersections,
             dev_paths,
-            dev_materials
+            dev_materials,
+            dev_normals,
+            dev_albedo
         );
         
         // TODO: should be based off stream compaction results.
@@ -722,37 +798,31 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths);
 
     //denoise
-    normalizeNormals << <numBlocksPixels, 128 >> > (pixelcount, dev_normals, iter);
-    cudaDeviceSynchronize();
 
-    cudaMemcpy(colorBuf.getData(), dev_image,
-        pixelcount * sizeof(glm::vec3),
-        cudaMemcpyDeviceToHost);
+    glm::vec3* colorPtr = (glm::vec3*)colorBuf.getData();
+    glm::vec3* normalPtr = (glm::vec3*)normalBuf.getData();
+    glm::vec3* albedoPtr = (glm::vec3*)albedoBuf.getData();
+    normalization << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_normals, dev_albedo, normalPtr, albedoPtr);
 
-    cudaMemcpy(normalBuf.getData(), dev_normals,
-        pixelcount * sizeof(glm::vec3),
-        cudaMemcpyDeviceToHost);
+    DenoiseGather << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_image, dev_albedo, dev_normals, colorPtr, normalPtr, albedoPtr);
+
+    normalFilter.execute();
+    albedoFilter.execute();
 
     filter.execute();
-
     const char* errorMessage;
     if (device.getError(errorMessage) != oidn::Error::None)
         std::cout << "Error: " << errorMessage << std::endl;
+    DenoiseReverse << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_denoised_image, colorPtr);
 
-    std::vector<glm::vec3> denoised(pixelcount);
-    memcpy(denoised.data(), colorBuf.getData(), pixelcount * sizeof(glm::vec3));
-
-    hst_scene->state.image = denoised;
-
-    cudaMemcpy(dev_image, denoised.data(), pixelcount * sizeof(glm::vec3), cudaMemcpyHostToDevice);
 
     ///////////////////////////////////////////////////////////////////////////
 
     // Send results to OpenGL buffer for rendering
-    sendImageToPBO<<<blocksPerGrid2d, blockSize2d>>>(pbo, cam.resolution, iter, dev_image);
+    sendImageToPBO<<<blocksPerGrid2d, blockSize2d>>>(pbo, cam.resolution, iter, dev_denoised_image);
 
     // Retrieve image from GPU
-    cudaMemcpy(hst_scene->state.image.data(), dev_image,
+    cudaMemcpy(hst_scene->state.image.data(), dev_denoised_image,
         pixelcount * sizeof(glm::vec3), cudaMemcpyDeviceToHost);
 
     checkCUDAError("pathtrace");
