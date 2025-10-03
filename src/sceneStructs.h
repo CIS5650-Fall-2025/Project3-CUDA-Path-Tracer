@@ -3,6 +3,7 @@
 #include <cuda_runtime.h>
 
 #include "glm/glm.hpp"
+#include "utilities.h"
 
 #include <string>
 #include <vector>
@@ -11,8 +12,9 @@
 
 enum GeomType
 {
+    CUBE,
     SPHERE,
-    CUBE
+    TRIANGLE
 };
 
 struct Ray
@@ -20,6 +22,11 @@ struct Ray
     glm::vec3 origin;
     glm::vec3 direction;
 };
+
+// struct Triangle
+// {
+//     glm::vec3 vertices[3];
+// };
 
 struct Geom
 {
@@ -31,6 +38,11 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+
+    glm::vec3 vertices[3];
+
+    // Triangle *triangles;
+    // int cnt_tri;
 };
 
 struct Material
@@ -57,6 +69,8 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+    float aperture;
+    float focus_dis;
 };
 
 struct RenderState
@@ -84,4 +98,16 @@ struct ShadeableIntersection
   float t;
   glm::vec3 surfaceNormal;
   int materialId;
+};
+
+
+struct BVHNode
+{
+    bool isLeaf;
+    int leftNode;
+    int rightNode;
+    glm::vec3 minCorner;
+    glm::vec3 maxCorner;
+    int geo_st;
+    int geo_ed;
 };

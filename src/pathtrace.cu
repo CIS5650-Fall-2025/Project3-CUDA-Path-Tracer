@@ -6,6 +6,7 @@
 #include <thrust/execution_policy.h>
 #include <thrust/random.h>
 #include <thrust/remove.h>
+#include <thrust/partition.h>
 
 #include "sceneStructs.h"
 #include "scene.h"
@@ -80,8 +81,7 @@ static Geom* dev_geoms = NULL;
 static Material* dev_materials = NULL;
 static PathSegment* dev_paths = NULL;
 static ShadeableIntersection* dev_intersections = NULL;
-// TODO: static variables for device memory, any extra info you need, etc
-// ...
+static BVHNode* dev_bvh = NULL;
 
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
@@ -109,7 +109,8 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_intersections, pixelcount * sizeof(ShadeableIntersection));
     cudaMemset(dev_intersections, 0, pixelcount * sizeof(ShadeableIntersection));
 
-    // TODO: initialize any extra device memeory you need
+    cudaMalloc(&dev_bvh, scene->bvh.size() * sizeof(BVHNode));
+    cudaMemcpy(dev_bvh, scene->bvh.data(), scene->bvh.size() * sizeof(BVHNode), cudaMemcpyHostToDevice);
 
     checkCUDAError("pathtraceInit");
 }
@@ -121,11 +122,15 @@ void pathtraceFree()
     cudaFree(dev_geoms);
     cudaFree(dev_materials);
     cudaFree(dev_intersections);
-    // TODO: clean up any extra device memory you created
-
+    cudaFree(dev_bvh);
     checkCUDAError("pathtraceFree");
 }
 
+__device__ glm::vec2 SampleUniformDisk(float u, float v) {
+    float dx = sqrt(u) * cos(TWO_PI * v);
+    float dy = sqrt(u) * sin(TWO_PI * v);
+    return glm::vec2(dx, dy) * 2.0f - glm::vec2(1., 1.);
+}
 /**
 * Generate PathSegments with rays from the camera through the screen into the
 * scene, which is the first bounce of rays.
@@ -145,27 +150,41 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
 
         segment.ray.origin = cam.position;
         segment.color = glm::vec3(1.0f, 1.0f, 1.0f);
+        
+        thrust::default_random_engine rng = makeSeededRandomEngine(iter, index, traceDepth);
+        thrust::uniform_real_distribution<float> u01(0.0f, 1.0f);
 
-        // TODO: implement antialiasing by jittering the ray
+        float randX = 0.0f, randY = 0.0f;
+
+        #ifdef ANTI_ALIAS
+        randX = u01(rng) - 0.5f;
+        randY = u01(rng) - 0.5f;
+        #endif
+
         segment.ray.direction = glm::normalize(cam.view
-            - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f)
-            - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f)
+            - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f + randX)
+            - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f + randY)
         );
+        
+        #ifdef DOF
+        glm::vec2 rand_dir = cam.aperture * SampleUniformDisk(u01(rng), u01(rng));
+        segment.ray.origin = cam.position + cam.right * rand_dir.x + cam.up * rand_dir.y;
+
+        glm::vec3 focus_point = cam.position + segment.ray.direction * cam.focus_dis;
+        segment.ray.direction = glm::normalize(focus_point - segment.ray.origin);
+        #endif
 
         segment.pixelIndex = index;
         segment.remainingBounces = traceDepth;
     }
 }
 
-// TODO:
-// computeIntersections handles generating ray intersections ONLY.
-// Generating new rays is handled in your shader(s).
-// Feel free to modify the code below.
 __global__ void computeIntersections(
     int depth,
     int num_paths,
     PathSegment* pathSegments,
     Geom* geoms,
+    BVHNode* bvh,
     int geoms_size,
     ShadeableIntersection* intersections)
 {
@@ -185,7 +204,47 @@ __global__ void computeIntersections(
         glm::vec3 tmp_intersect;
         glm::vec3 tmp_normal;
 
-        // naive parse through global geoms
+        #ifdef BVH_NUM
+        int stack[20];
+        stack[0] = 0;
+        int top = 0;
+
+        while(top >= 0){
+            int cur_node = stack[top--];
+
+            if(BVHIntersectionTest(bvh[cur_node], pathSegment.ray)) {
+                if(bvh[cur_node].isLeaf){
+                    for (int i = bvh[cur_node].geo_st; i < bvh[cur_node].geo_ed; i++) {
+                        Geom& geom = geoms[i];
+
+                        if (geom.type == CUBE)
+                        {
+                            t = boxIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside);
+                        }
+                        else if (geom.type == SPHERE)
+                        {
+                            t = sphereIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside);
+                        }
+                        else if(geom.type == TRIANGLE){
+                            t = triIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside);
+                        }
+                        if (t > 0.0f && t_min > t)
+                        {
+                            t_min = t;
+                            hit_geom_index = i;
+                            intersect_point = tmp_intersect;
+                            normal = tmp_normal;
+                        }
+                    }
+                }
+                else{
+                    stack[++top] = bvh[cur_node].rightNode;
+                    stack[++top] = bvh[cur_node].leftNode;
+                }
+            }
+        }
+
+        #else
 
         for (int i = 0; i < geoms_size; i++)
         {
@@ -199,10 +258,9 @@ __global__ void computeIntersections(
             {
                 t = sphereIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside);
             }
-            // TODO: add more intersection tests here... triangle? metaball? CSG?
-
-            // Compute the minimum t from the intersection tests to determine what
-            // scene geometry object was hit first.
+            else if(geom.type == TRIANGLE){
+                t = triIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside);
+            }
             if (t > 0.0f && t_min > t)
             {
                 t_min = t;
@@ -211,6 +269,7 @@ __global__ void computeIntersections(
                 normal = tmp_normal;
             }
         }
+        #endif
 
         if (hit_geom_index == -1)
         {
@@ -223,19 +282,11 @@ __global__ void computeIntersections(
             intersections[path_index].materialId = geoms[hit_geom_index].materialid;
             intersections[path_index].surfaceNormal = normal;
         }
+
     }
 }
 
-// LOOK: "fake" shader demonstrating what you might do with the info in
-// a ShadeableIntersection, as well as how to use thrust's random number
-// generator. Observe that since the thrust random number generator basically
-// adds "noise" to the iteration, the image should start off noisy and get
-// cleaner as more iterations are computed.
-//
-// Note that this shader does NOT do a BSDF evaluation!
-// Your shaders should handle that - this can allow techniques such as
-// bump mapping.
-__global__ void shadeFakeMaterial(
+__global__ void shadeMaterial(
     int iter,
     int num_paths,
     ShadeableIntersection* shadeableIntersections,
@@ -243,6 +294,7 @@ __global__ void shadeFakeMaterial(
     Material* materials)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if(pathSegments[idx].remainingBounces <= 0) return;
     if (idx < num_paths)
     {
         ShadeableIntersection intersection = shadeableIntersections[idx];
@@ -259,23 +311,44 @@ __global__ void shadeFakeMaterial(
 
             // If the material indicates that the object was a light, "light" the ray
             if (material.emittance > 0.0f) {
-                pathSegments[idx].color *= (materialColor * material.emittance);
+                pathSegments[idx].color *= (materialColor * material.emittance) * glm::dot(glm::normalize(-pathSegments[idx].ray.direction), glm::normalize(intersection.surfaceNormal));
+                pathSegments[idx].remainingBounces = 0;
             }
-            // Otherwise, do some pseudo-lighting computation. This is actually more
-            // like what you would expect from shading in a rasterizer like OpenGL.
-            // TODO: replace this! you should be able to start with basically a one-liner
             else {
-                float lightTerm = glm::dot(intersection.surfaceNormal, glm::vec3(0.0f, 1.0f, 0.0f));
-                pathSegments[idx].color *= (materialColor * lightTerm) * 0.3f + ((1.0f - intersection.t * 0.02f) * materialColor) * 0.7f;
-                pathSegments[idx].color *= u01(rng); // apply some noise because why not
+                glm::vec3 inter_pos = getPointOnRay(pathSegments[idx].ray, intersection.t);
+                scatterRay(pathSegments[idx], inter_pos, intersection.surfaceNormal, material, rng);
+
+            #ifdef ROULETTE
+                float russian = u01(rng);
+                if(russian > ROULETTE){
+                    pathSegments[idx].remainingBounces = 0;
+                }
+                else{
+                    pathSegments[idx].color /= ROULETTE;
+                    pathSegments[idx].remainingBounces--;
+                }
+            #else
+                pathSegments[idx].remainingBounces--;
+            #endif
+
+
+                if(pathSegments[idx].remainingBounces == 0){
+                    pathSegments[idx].color = glm::vec3(0.0f, 0.0f, 0.0f);
+                }
             }
-            // If there was no intersection, color the ray black.
-            // Lots of renderers use 4 channel color, RGBA, where A = alpha, often
-            // used for opacity, in which case they can indicate "no opacity".
-            // This can be useful for post-processing and image compositing.
         }
         else {
-            pathSegments[idx].color = glm::vec3(0.0f);
+            pathSegments[idx].remainingBounces = 0;
+            #ifdef SKY
+            glm::vec3 dir = glm::normalize(pathSegments[idx].ray.direction);
+            float t = 0.5f * (dir[1] + 1.0f);
+            glm::vec3 groundColor = glm::vec3(1.0f, 1.0f, 1.0f);
+            glm::vec3 skyColor    = glm::vec3(0.5f, 0.7f, 1.0f);
+            glm::vec3 envColor = (1.0f - t) * groundColor + t * skyColor;
+            pathSegments[idx].color *= envColor;
+            #else
+            pathSegments[idx].color = glm::vec3(0.0f, 0.0f, 0.0f);
+            #endif
         }
     }
 }
@@ -291,6 +364,25 @@ __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iteration
         image[iterationPath.pixelIndex] += iterationPath.color;
     }
 }
+
+struct deadLight
+{
+    __host__ __device__
+    bool operator()(const PathSegment &p) const
+    {
+        return (p.remainingBounces > 0);
+    }
+};
+
+struct sortMaterial
+{
+    __host__ __device__
+    bool operator()(const ShadeableIntersection &a, const ShadeableIntersection &b) const {
+        return a.materialId < b.materialId;
+    }
+};
+
+
 
 /**
  * Wrapper for the __global__ call that sets up the kernel calls and does a ton
@@ -340,10 +432,11 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     // * Finally, add this iteration's results to the image. This has been done
     //   for you.
 
-    // TODO: perform one iteration of path tracing
+    // perform one iteration of path tracing
 
     generateRayFromCamera<<<blocksPerGrid2d, blockSize2d>>>(cam, iter, traceDepth, dev_paths);
     checkCUDAError("generate camera ray");
+    cudaDeviceSynchronize();
 
     int depth = 0;
     PathSegment* dev_path_end = dev_paths + pixelcount;
@@ -365,6 +458,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             num_paths,
             dev_paths,
             dev_geoms,
+            dev_bvh,
             hst_scene->geoms.size(),
             dev_intersections
         );
@@ -372,23 +466,28 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         cudaDeviceSynchronize();
         depth++;
 
-        // TODO:
-        // --- Shading Stage ---
-        // Shade path segments based on intersections and generate new rays by
-        // evaluating the BSDF.
-        // Start off with just a big kernel that handles all the different
-        // materials you have in the scenefile.
-        // TODO: compare between directly shading the path segments and shading
-        // path segments that have been reshuffled to be contiguous in memory.
-
-        shadeFakeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
+        shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
             iter,
             num_paths,
             dev_intersections,
             dev_paths,
             dev_materials
         );
-        iterationComplete = true; // TODO: should be based off stream compaction results.
+        checkCUDAError("shading");
+        cudaDeviceSynchronize();
+
+        PathSegment *new_end = thrust::partition(
+            thrust::device,
+            dev_paths,
+            dev_paths + num_paths,
+            deadLight());
+
+        num_paths = new_end - dev_paths;
+        iterationComplete = (num_paths == 0);
+
+        #ifdef SORT_MATERIAL
+        thrust::sort_by_key(thrust::device, dev_intersections, dev_intersections + num_paths, dev_paths, sortMaterial());
+        #endif
 
         if (guiData != NULL)
         {
@@ -398,7 +497,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     // Assemble this iteration and apply it to the image
     dim3 numBlocksPixels = (pixelcount + blockSize1d - 1) / blockSize1d;
-    finalGather<<<numBlocksPixels, blockSize1d>>>(num_paths, dev_image, dev_paths);
+    finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths); // trap here, use pixelcount instead of num_path
 
     ///////////////////////////////////////////////////////////////////////////
 

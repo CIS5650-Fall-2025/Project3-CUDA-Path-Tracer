@@ -10,9 +10,27 @@ __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
 {
     thrust::uniform_real_distribution<float> u01(0, 1);
 
-    float up = sqrt(u01(rng)); // cos(theta)
-    float over = sqrt(1 - up * up); // sin(theta)
-    float around = u01(rng) * TWO_PI;
+    #ifdef COS_HEMISPHERE
+    
+    float t = u01(rng);
+    float u = u01(rng) * TWO_PI;
+    float v = sqrt(1.f - t);
+
+    float px = v * cos(u);
+    float py = sqrt(t);
+    float pz = v * sin(u);
+
+    #else
+
+    float t = u01(rng);
+    float u = u01(rng) * TWO_PI;
+    float v = sqrt(1.f - t * t);
+
+    float px = v * cos(u);
+    float py = t;
+    float pz = v * sin(u);
+
+    #endif
 
     // Find a direction that is not the normal based off of whether or not the
     // normal's components are all equal to sqrt(1/3) or whether or not at
@@ -39,9 +57,9 @@ __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
     glm::vec3 perpendicularDirection2 =
         glm::normalize(glm::cross(normal, perpendicularDirection1));
 
-    return up * normal
-        + cos(around) * over * perpendicularDirection1
-        + sin(around) * over * perpendicularDirection2;
+    return py * normal
+        + px * perpendicularDirection1
+        + pz * perpendicularDirection2;
 }
 
 __host__ __device__ void scatterRay(
@@ -51,7 +69,53 @@ __host__ __device__ void scatterRay(
     const Material &m,
     thrust::default_random_engine &rng)
 {
-    // TODO: implement this.
-    // A basic implementation of pure-diffuse shading will just call the
-    // calculateRandomDirectionInHemisphere defined above.
+    pathSegment.ray.origin = intersect;
+    glm::vec3 direct;
+    normal = glm::normalize(normal);
+    if(m.hasReflective > 0.0) {
+        pathSegment.color *= m.color;
+        direct = glm::reflect(pathSegment.ray.direction, normal);
+    }
+    else if(m.hasRefractive == 1.0) {
+        float n1, n2;
+
+        float cos_theta = glm::dot(glm::normalize(pathSegment.ray.direction), normal);
+        pathSegment.color *= m.color;
+
+        if(cos_theta < 0.0){
+            n1 = 1.0;
+            n2 = m.indexOfRefraction;
+            cos_theta = -cos_theta;
+        }
+        else {
+            n1 = m.indexOfRefraction;
+            n2 = 1.0;
+            normal = -normal;
+        }
+
+        float F = (n1 - n2) / (n1 + n2);
+        F = F * F;
+        F = F + (1.0 - F) * powf(1.0 - cos_theta, 5.0);
+
+        thrust::uniform_real_distribution<float> u01(0, 1);
+        float judge = u01(rng);
+        if(judge > F) { // refraction
+            pathSegment.ray.origin += 0.0002f * glm::normalize(pathSegment.ray.direction);
+            direct = glm::refract(glm::normalize(pathSegment.ray.direction), normal, n1 / n2);
+        }
+        if(judge <= F || glm::length(direct) < 1e-8f) { // reflect
+            direct = glm::reflect(pathSegment.ray.direction, normal);
+        }
+        // pathSegment.color *= glm::vec3(1.0, 1.0, 1.0);
+        // direct = pathSegment.ray.direction;
+    }
+    else{
+        direct = calculateRandomDirectionInHemisphere(normal, rng);
+        #ifdef COS_HEMISPHERE
+        pathSegment.color *= m.color;
+        #else
+        pathSegment.color *= 2.0f * m.color * glm::dot(glm::normalize(direct), normal);
+        #endif
+    }
+    pathSegment.ray.direction = glm::normalize(direct);
 }
