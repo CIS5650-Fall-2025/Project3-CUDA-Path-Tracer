@@ -253,8 +253,8 @@ __global__ void computeIntersections(
     int geoms_size,
     ShadeableIntersection* intersections,
     Triangle* dev_triangles,
-    const BvhNode* bvhNodes,
-    const int* bvhTriIndices)
+    BvhNode* bvhNodes,
+    int* bvhTriIndices)
 {
     int path_index = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -528,11 +528,11 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         dim3 numblocksPathSegmentTracing = (num_paths + blockSize1d - 1) / blockSize1d;
 
 #if USE_BVH
-        const BvhNode* activeBvhNodes = dev_bvhNodes;
-        const int* activeBvhTriIndices = dev_bvhTriIndices;
+        BvhNode* activeBvhNodes = dev_bvhNodes;
+        int* activeBvhTriIndices = dev_bvhTriIndices;
 #else
-        const BvhNode* activeBvhNodes = nullptr;
-        const int* activeBvhTriIndices = nullptr;
+        BvhNode* activeBvhNodes = nullptr;
+        int* activeBvhTriIndices = nullptr;
 #endif
 
         computeIntersections<<<numblocksPathSegmentTracing, blockSize1d>>> (

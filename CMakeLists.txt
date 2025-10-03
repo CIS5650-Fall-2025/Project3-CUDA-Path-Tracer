@@ -48,6 +48,7 @@ set(GLM_ROOT_DIR "${CMAKE_SOURCE_DIR}/external")
 find_package(GLM REQUIRED)
 include_directories(${GLM_INCLUDE_DIRS})
 
+
 set(headers
     src/image.h
     src/interactions.h
@@ -107,10 +108,19 @@ source_group("ImGui\\Sources" FILES ${imgui_sources})
 #add_subdirectory(stream_compaction)  # TODO: uncomment if using your stream compaction
 
 add_executable(${CMAKE_PROJECT_NAME} ${sources} ${headers} ${imgui_sources} ${imgui_headers})
-target_link_libraries(${CMAKE_PROJECT_NAME}
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE
     ${GL_LIBRARIES}
+    #OpenImageDenoise
     #stream_compaction  # TODO: uncomment if using your stream compaction
 )
+
+
+set(OIDN_ROOT "${CMAKE_SOURCE_DIR}/external/include/oidn")
+set(OpenImageDenoise_DIR "${OIDN_ROOT}/lib/cmake/OpenImageDenoise-2.3.3")
+
+find_package(OpenImageDenoise REQUIRED)
+include_directories(${OpenImageDenoise_INCLUDE_DIRS})
+
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CUDA_ARCHITECTURES native)
 
