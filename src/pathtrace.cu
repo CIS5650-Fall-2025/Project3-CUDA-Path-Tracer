@@ -28,7 +28,7 @@
 
 #define SIGMA 0.8f //for gaussian
 
-#define SORTBYMATERIAL true;
+#define SORTBYMATERIAL 1
 
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
 #define checkCUDAError(msg) checkCUDAErrorFn(msg, FILENAME, __LINE__)
@@ -109,7 +109,6 @@ static oidn::DeviceRef device;
 static oidn::BufferRef colorBuf;
 static oidn::BufferRef normalBuf;
 static oidn::BufferRef albedoBuf;
-static oidn::BufferRef outputBuf;
 static oidn::FilterRef filter;
 static oidn::FilterRef normalFilter;
 static oidn::FilterRef albedoFilter;
@@ -239,7 +238,6 @@ void pathtraceFree()
     colorBuf.release();
     normalBuf.release();
     albedoBuf.release();
-    outputBuf.release();
     normalFilter.release();
     albedoFilter.release();
     filter.release();
@@ -526,40 +524,29 @@ void scan(int n, int* odata, const int* idata) {
 
 //denoise
 
-__global__ void DenoiseGather(int nPaths, glm::vec3* image, glm::vec3* albedo, glm::vec3* normals,
-    glm::vec3* colorPtr, glm::vec3* normal, glm::vec3* albedoPtr)
+__global__ void PrepareDenoiseInputs(int nPaths, const glm::vec3* image, const glm::vec3* albedo, const glm::vec3* normals,
+    glm::vec3* colorOut, glm::vec3* normalOut, glm::vec3* albedoOut)
 {
     int index = (blockIdx.x * blockDim.x) + threadIdx.x;
     if (index < nPaths)
     {
-        normal[index] = normals[index];      // Already averaged and normalized
-        albedoPtr[index] = albedo[index];    // Already averaged
-        colorPtr[index] = image[index];      // Raw accumulation (will be averaged in display)
+        glm::vec3 n = normals[index];
+        float lenSq = glm::dot(n, n);
+        normalOut[index] = lenSq > 0.0f ? n / sqrtf(lenSq) : glm::vec3(0.0f);
+        albedoOut[index] = albedo[index];
+        colorOut[index] = image[index];
     }
 }
 
-__global__ void normalization(int nPaths, glm::vec3* normal, glm::vec3* albedo, glm::vec3* normalPtr, glm::vec3* albedoPtr)
+
+__global__ void ApplyDenoiseResults(int nPaths, glm::vec3* image, glm::vec3* colorIn)
 {
     int index = (blockIdx.x * blockDim.x) + threadIdx.x;
 
     if (index < nPaths)
     {
 
-        normalPtr[index] = glm::normalize(normal[index]);
-        albedoPtr[index] = glm::normalize(albedo[index]);
-
-
-    }
-}
-
-__global__ void DenoiseReverse(int nPaths, glm::vec3* image, glm::vec3* colorPtr)
-{
-    int index = (blockIdx.x * blockDim.x) + threadIdx.x;
-
-    if (index < nPaths)
-    {
-
-        image[index] = colorPtr[index];
+        image[index] = colorIn[index];
 
     }
 }
@@ -780,31 +767,22 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths);
 
     //denoise
-
     glm::vec3* colorPtr = (glm::vec3*)colorBuf.getData();
     glm::vec3* normalPtr = (glm::vec3*)normalBuf.getData();
     glm::vec3* albedoPtr = (glm::vec3*)albedoBuf.getData();
-    normalization << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_normals, dev_albedo, normalPtr, albedoPtr);
 
-    DenoiseGather << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_image, dev_albedo, dev_normals, colorPtr, normalPtr, albedoPtr);
+    PrepareDenoiseInputs << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_image, dev_albedo, dev_normals, colorPtr, normalPtr, albedoPtr);
 
-
-    // Prefilter the auxiliary images (normal image and albedo image)
     albedoFilter.execute();
     normalFilter.execute();
 
-
-
-    //     Execute OIDN denoiser, Filter the beauty image
     filter.execute();
     const char* errorMessage;
     if (device.getError(errorMessage) != oidn::Error::None)
         std::cout << "Error: " << errorMessage << std::endl;
-    DenoiseReverse << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_denoised_image, colorPtr);
+    ApplyDenoiseResults << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_denoised_image, colorPtr);
 
-    
-
-
+   
     ///////////////////////////////////////////////////////////////////////////
 
     // Send results to OpenGL buffer for rendering
