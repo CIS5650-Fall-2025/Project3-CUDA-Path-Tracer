@@ -167,84 +167,88 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
     Mesh mesh;
     std::vector<Triangle> triangles;
 
-    // For simplicity: just take the first mesh & first primitive
-    const tinygltf::Mesh& gltfMesh = model.meshes[0];
-    const tinygltf::Primitive& primitive = gltfMesh.primitives[0];
+    // === Loop over all meshes ===
+    for (const auto& gltfMesh : model.meshes) {
+        // Each mesh can have multiple primitives
+        for (const auto& primitive : gltfMesh.primitives) {
+            Mesh mesh;
 
-    // ===== Indices =====
-    {
-        const tinygltf::Accessor& accessor = model.accessors[primitive.indices];
-        const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
-        const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+            // ===== Indices =====
+            {
+                const tinygltf::Accessor& accessor = model.accessors[primitive.indices];
+                const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+                const tinygltf::Buffer& buffer = model.buffers[view.buffer];
 
-        const void* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
-        size_t indexCount = accessor.count;
+                const void* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+                size_t indexCount = accessor.count;
 
-        if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
-            const uint16_t* buf = static_cast<const uint16_t*>(dataPtr);
-            for (size_t i = 0; i < indexCount; i++) {
-                mesh.indices.push_back(static_cast<uint32_t>(buf[i]));
+                if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
+                    const uint16_t* buf = static_cast<const uint16_t*>(dataPtr);
+                    for (size_t i = 0; i < indexCount; i++) {
+                        mesh.indices.push_back(static_cast<uint32_t>(buf[i]));
+                    }
+                }
+                else if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
+                    const uint32_t* buf = static_cast<const uint32_t*>(dataPtr);
+                    for (size_t i = 0; i < indexCount; i++) {
+                        mesh.indices.push_back(buf[i]);
+                    }
+                }
             }
-        }
-        else if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
-            const uint32_t* buf = static_cast<const uint32_t*>(dataPtr);
-            for (size_t i = 0; i < indexCount; i++) {
-                mesh.indices.push_back(buf[i]);
+
+            // ===== Attributes =====
+            size_t vertexCount = model.accessors[primitive.attributes.find("POSITION")->second].count;
+            mesh.vertices.resize(vertexCount);
+
+            auto readAttribute = [&](const std::string& name, auto setter) {
+                auto it = primitive.attributes.find(name);
+                if (it == primitive.attributes.end()) return;
+
+                const tinygltf::Accessor& accessor = model.accessors[it->second];
+                const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+                const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+
+                const unsigned char* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+                size_t stride = accessor.ByteStride(view);
+
+                for (size_t i = 0; i < accessor.count; i++) {
+                    const float* v = reinterpret_cast<const float*>(dataPtr + stride * i);
+                    setter(i, v);
+                }
+                };
+
+            // Position
+            readAttribute("POSITION", [&](size_t i, const float* v) {
+                mesh.vertices[i].position = glm::vec3(v[0], v[1], v[2]);
+                });
+
+            // Normal
+            readAttribute("NORMAL", [&](size_t i, const float* v) {
+                mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
+                });
+
+            // Build triangles
+            for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                uint32_t i0 = mesh.indices[i];
+                uint32_t i1 = mesh.indices[i + 1];
+                uint32_t i2 = mesh.indices[i + 2];
+
+                const Vertex& v0 = mesh.vertices[i0];
+                const Vertex& v1 = mesh.vertices[i1];
+                const Vertex& v2 = mesh.vertices[i2];
+
+                Triangle tri;
+                tri.v0 = v0.position;
+                tri.v1 = v1.position;
+                tri.v2 = v2.position;
+                tri.n0 = v0.normal;
+                tri.n1 = v1.normal;
+                tri.n2 = v2.normal;
+
+                triangles.push_back(tri);
             }
         }
     }
-
-    // ===== Attributes =====
-    size_t vertexCount = model.accessors[primitive.attributes.find("POSITION")->second].count;
-    mesh.vertices.resize(vertexCount);
-
-    auto readAttribute = [&](const std::string& name, auto setter) {
-        auto it = primitive.attributes.find(name);
-        if (it == primitive.attributes.end()) return;
-
-        const tinygltf::Accessor& accessor = model.accessors[it->second];
-        const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
-        const tinygltf::Buffer& buffer = model.buffers[view.buffer];
-
-        const unsigned char* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
-        size_t stride = accessor.ByteStride(view);
-
-        for (size_t i = 0; i < accessor.count; i++) {
-            const float* v = reinterpret_cast<const float*>(dataPtr + stride * i);
-            setter(i, v);
-        }
-        };
-
-    // Position
-    readAttribute("POSITION", [&](size_t i, const float* v) {
-        mesh.vertices[i].position = glm::vec3(v[0], v[1], v[2]);
-        });
-
-    // Normal
-    readAttribute("NORMAL", [&](size_t i, const float* v) {
-        mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
-        });
-
-    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        uint32_t i0 = mesh.indices[i];
-        uint32_t i1 = mesh.indices[i + 1];
-        uint32_t i2 = mesh.indices[i + 2];
-
-        const Vertex& v0 = mesh.vertices[i0];
-        const Vertex& v1 = mesh.vertices[i1];
-        const Vertex& v2 = mesh.vertices[i2];
-
-        Triangle tri;
-        tri.v0 = v0.position;
-        tri.v1 = v1.position;
-        tri.v2 = v2.position;
-        tri.n0 = v0.normal;
-        tri.n1 = v1.normal;
-        tri.n2 = v2.normal;
-
-        triangles.push_back(tri);
-    }
-
 
     return triangles;
 }

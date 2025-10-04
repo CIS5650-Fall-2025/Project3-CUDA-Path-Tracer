@@ -30,6 +30,9 @@
 
 #define SORTBYMATERIAL 1
 
+#define DOF 1
+
+
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
 #define checkCUDAError(msg) checkCUDAErrorFn(msg, FILENAME, __LINE__)
 void checkCUDAErrorFn(const char* msg, const char* file, int line)
@@ -102,7 +105,8 @@ static int* dev_materialIDs = NULL;
 static Triangle* dev_meshTriangles = NULL;
 static BvhNode* dev_bvhNodes = NULL;
 static int* dev_bvhTriIndices = NULL;
-static float lenseRadius = 0.9f;
+static float lenseRadius = 0.1f;
+static float focalLength = 8.0f;
 
 //denoise 
 static oidn::DeviceRef device;
@@ -262,7 +266,7 @@ __host__ __device__ inline float gaussianWeight(float x, float y)
 * motion blur - jitter rays "in time"
 * lens effect - jitter ray origin positions based on a lens
 */
-__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments, float lenseRadius)
+__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments, float lenseRadius, float focalLength)
 {
     int x = (blockIdx.x * blockDim.x) + threadIdx.x;
     int y = (blockIdx.y * blockDim.y) + threadIdx.y;
@@ -291,7 +295,10 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         segment.ray.direction = pinholeDir;
         segment.ray.origin = rayOrigin;
 
-      /*  float focalDist = glm::length(cam.lookAt - cam.position);
+#if DOF  
+        cam.focalLength = focalLength;
+
+        float focalDist = (cam.focalLength > 0.0f) ? cam.focalLength : glm::length(cam.lookAt - cam.position);
         float t = focalDist / glm::dot(cam.view, pinholeDir);
         glm::vec3 focusPoint = rayOrigin + pinholeDir * t;
 
@@ -302,7 +309,8 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
 
         glm::vec3 lensOffset = cam.right * (dx * lenseRadius) + cam.up * (dy * lenseRadius);
         segment.ray.origin = rayOrigin + lensOffset;
-        segment.ray.direction = glm::normalize(focusPoint - segment.ray.origin);*/
+        segment.ray.direction = glm::normalize(focusPoint - segment.ray.origin);
+#endif
 
         segment.pixelIndex = index;
         segment.remainingBounces = traceDepth;
@@ -614,7 +622,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     // TODO: perform one iteration of path tracing
 
-    generateRayFromCamera << <blocksPerGrid2d, blockSize2d >> > (cam, iter, traceDepth, dev_paths, lenseRadius);
+    generateRayFromCamera << <blocksPerGrid2d, blockSize2d >> > (cam, iter, traceDepth, dev_paths, lenseRadius, focalLength);
     checkCUDAError("generate camera ray");
 
     int depth = 0;
@@ -667,20 +675,18 @@ void pathtrace(uchar4* pbo, int frame, int iter)
         // path segments that have been reshuffled to be contiguous in memory.
 
         //sort by material
-        bool sortByMaterial = SORTBYMATERIAL;
-
-        if (sortByMaterial) {
-            dim3 numblocksMaterial = (num_paths + blockSize1d - 1) / blockSize1d;
-            kernSortByMaterial << <numblocksMaterial, blockSize1d >> > (
-                num_paths,
-                dev_intersections,
-                dev_materialIDs);
-            checkCUDAError("sort materials by ID");
-            auto keysBegin = thrust::device_pointer_cast(dev_materialIDs);
-            auto combineBegin = thrust::make_zip_iterator(thrust::make_tuple(thrust::device_pointer_cast(dev_paths), thrust::device_pointer_cast(dev_intersections)));
-            thrust::sort_by_key(thrust::device, keysBegin, keysBegin + num_paths, combineBegin);
-            cudaDeviceSynchronize();
-        }
+#if SORTBYMATERIAL
+        dim3 numblocksMaterial = (num_paths + blockSize1d - 1) / blockSize1d;
+        kernSortByMaterial << <numblocksMaterial, blockSize1d >> > (
+            num_paths,
+            dev_intersections,
+            dev_materialIDs);
+        checkCUDAError("sort materials by ID");
+        auto keysBegin = thrust::device_pointer_cast(dev_materialIDs);
+        auto combineBegin = thrust::make_zip_iterator(thrust::make_tuple(thrust::device_pointer_cast(dev_paths), thrust::device_pointer_cast(dev_intersections)));
+        thrust::sort_by_key(thrust::device, keysBegin, keysBegin + num_paths, combineBegin);
+        cudaDeviceSynchronize();
+#endif
 
         shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
             iter,
