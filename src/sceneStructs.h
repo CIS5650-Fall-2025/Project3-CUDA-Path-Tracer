@@ -39,6 +39,14 @@ struct Mesh {
     std::vector<uint32_t> indices;
 };
 
+struct LoadedTexture
+{
+    int width = 0;
+    int height = 0;
+    int comp = 0;
+    std::vector<unsigned char> data;
+};
+
 struct Triangle
 {
     glm::vec3 v0;
@@ -52,6 +60,8 @@ struct Triangle
     glm::vec2 uv0;
     glm::vec2 uv1;
     glm::vec2 uv2;
+
+    int materialId = -1;
 };
 
 
@@ -146,6 +156,7 @@ struct ShadeableIntersection
   glm::vec3 surfaceNormal;
   int materialId;
   glm::vec3 intersectPoint;
+  glm::vec2 uv;
 };
 
 struct BvhNode
