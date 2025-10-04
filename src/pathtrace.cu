@@ -104,25 +104,6 @@ static BvhNode* dev_bvhNodes = NULL;
 static int* dev_bvhTriIndices = NULL;
 static float lenseRadius = 0.9f;
 
-__host__ __device__ inline glm::vec3 sampleSkybox(const glm::vec3& direction)
-{
-    glm::vec3 dir = glm::normalize(direction);
-    float up = glm::clamp(dir.y, -1.0f, 1.0f);
-
-    const glm::vec3 horizonColor(0.8f, 0.85f, 0.9f);
-    const glm::vec3 zenithColor(0.05f, 0.2f, 0.45f);
-    const glm::vec3 groundColor(0.25f, 0.22f, 0.18f);
-
-    if (up >= 0.0f)
-    {
-        float t = up;
-        return horizonColor * (1.0f - t) + zenithColor * t;
-    }
-
-    float t = -up;
-    return groundColor * t + horizonColor * (1.0f - t);
-}
-
 //denoise 
 static oidn::DeviceRef device;
 static oidn::BufferRef colorBuf;
@@ -309,7 +290,10 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         glm::vec3 pinholeDir = glm::normalize(cam.view - cam.right * cam.pixelLength.x * ((float)newX - (float)cam.resolution.x * 0.5f) - cam.up * cam.pixelLength.y * ((float)newY - (float)cam.resolution.y * 0.5f));
         glm::vec3 rayOrigin = cam.position;
 
-        float focalDist = glm::length(cam.lookAt - cam.position);
+        segment.ray.direction = pinholeDir;
+        segment.ray.origin = rayOrigin;
+
+      /*  float focalDist = glm::length(cam.lookAt - cam.position);
         float t = focalDist / glm::dot(cam.view, pinholeDir);
         glm::vec3 focusPoint = rayOrigin + pinholeDir * t;
 
@@ -320,7 +304,7 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
 
         glm::vec3 lensOffset = cam.right * (dx * lenseRadius) + cam.up * (dy * lenseRadius);
         segment.ray.origin = rayOrigin + lensOffset;
-        segment.ray.direction = glm::normalize(focusPoint - segment.ray.origin);
+        segment.ray.direction = glm::normalize(focusPoint - segment.ray.origin);*/
 
         segment.pixelIndex = index;
         segment.remainingBounces = traceDepth;
@@ -456,8 +440,8 @@ __global__ void shadeMaterial(
             if (material.emittance > 0.0f) {
                 pathSegments[idx].color *= (materialColor * material.emittance);
                 if (depth == 1) {
-                    dev_normals[idx] += glm::vec3(0.f);
-                    dev_albedo[idx] += materialColor * material.emittance;
+                    dev_normals[pathSegments[idx].pixelIndex] += glm::vec3(0.f);
+                    dev_albedo[pathSegments[idx].pixelIndex] += materialColor * material.emittance;
                 }
                 pathSegments[idx].remainingBounces = 0;
             }
@@ -473,8 +457,7 @@ __global__ void shadeMaterial(
             // This can be useful for post-processing and image compositing.
         }
         else {
-            glm::vec3 skyColor = sampleSkybox(pathSegments[idx].ray.direction);
-            pathSegments[idx].color *= skyColor;
+            pathSegments[idx].color = glm::vec3(0.0f);
             pathSegments[idx].remainingBounces = 0;
         }
     }
@@ -542,31 +525,16 @@ void scan(int n, int* odata, const int* idata) {
 }
 
 //denoise
-//__global__ void gatherNormals(int num_paths, ShadeableIntersection* intersections, PathSegment* pathSegments, glm::vec3* dev_normals)
-//{
-//    int idx = blockIdx.x * blockDim.x + threadIdx.x;
-//    if (idx < num_paths)
-//    {
-//        ShadeableIntersection isect = intersections[idx];
-//        if (isect.t > 0.f) {
-//            dev_normals[pathSegments[idx].pixelIndex] += isect.surfaceNormal;
-//            pathSegments[idx].firstHit = true;
-//        }
-//       
-//    }
-//}
 
-__global__ void DenoiseGather(int nPaths, glm::vec3* image, glm::vec3* albedo ,glm::vec3* normals, glm::vec3* colorPtr, 
-     glm::vec3* normal, glm::vec3* albedoPtr)
+__global__ void DenoiseGather(int nPaths, glm::vec3* image, glm::vec3* albedo, glm::vec3* normals,
+    glm::vec3* colorPtr, glm::vec3* normal, glm::vec3* albedoPtr)
 {
     int index = (blockIdx.x * blockDim.x) + threadIdx.x;
-
     if (index < nPaths)
     {
-        
-        normal[index] = glm::normalize(normals[index]);
-        albedoPtr[index] = glm::normalize(albedo[index]);
-        colorPtr[index] = image[index];
+        normal[index] = normals[index];      // Already averaged and normalized
+        albedoPtr[index] = albedo[index];    // Already averaged
+        colorPtr[index] = image[index];      // Raw accumulation (will be averaged in display)
     }
 }
 
@@ -576,9 +544,11 @@ __global__ void normalization(int nPaths, glm::vec3* normal, glm::vec3* albedo, 
 
     if (index < nPaths)
     {
-       
+
         normalPtr[index] = glm::normalize(normal[index]);
-        
+        albedoPtr[index] = glm::normalize(albedo[index]);
+
+
     }
 }
 
@@ -711,17 +681,6 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
         //sort by material
         bool sortByMaterial = SORTBYMATERIAL;
-        
-        shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
-            iter,
-            num_paths,
-            dev_intersections,
-            dev_paths,
-            dev_materials,
-            dev_normals,
-            dev_albedo,
-            depth
-        );
 
         if (sortByMaterial) {
             dim3 numblocksMaterial = (num_paths + blockSize1d - 1) / blockSize1d;
@@ -735,6 +694,17 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             thrust::sort_by_key(thrust::device, keysBegin, keysBegin + num_paths, combineBegin);
             cudaDeviceSynchronize();
         }
+
+        shadeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
+            iter,
+            num_paths,
+            dev_intersections,
+            dev_paths,
+            dev_materials,
+            dev_normals,
+            dev_albedo,
+            depth
+        );
 
         
         // TODO: should be based off stream compaction results.
@@ -810,21 +780,29 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths);
 
     //denoise
-    auto colorPtr = reinterpret_cast<glm::vec3*>(colorBuf.getData());
-    auto normalPtr = reinterpret_cast<glm::vec3*>(normalBuf.getData());
-    auto albedoPtr = reinterpret_cast<glm::vec3*>(albedoBuf.getData());
-    //normalization << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_normals, dev_albedo, normalPtr, albedoPtr);
+
+    glm::vec3* colorPtr = (glm::vec3*)colorBuf.getData();
+    glm::vec3* normalPtr = (glm::vec3*)normalBuf.getData();
+    glm::vec3* albedoPtr = (glm::vec3*)albedoBuf.getData();
+    normalization << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_normals, dev_albedo, normalPtr, albedoPtr);
 
     DenoiseGather << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_image, dev_albedo, dev_normals, colorPtr, normalPtr, albedoPtr);
 
-    normalFilter.execute();
-    albedoFilter.execute();
 
+    // Prefilter the auxiliary images (normal image and albedo image)
+    albedoFilter.execute();
+    normalFilter.execute();
+
+
+
+    //     Execute OIDN denoiser, Filter the beauty image
     filter.execute();
     const char* errorMessage;
     if (device.getError(errorMessage) != oidn::Error::None)
         std::cout << "Error: " << errorMessage << std::endl;
     DenoiseReverse << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_denoised_image, colorPtr);
+
+    
 
 
     ///////////////////////////////////////////////////////////////////////////

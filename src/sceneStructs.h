@@ -9,7 +9,7 @@
 #include <vector>
 
 #ifndef USE_BVH
-#define USE_BVH 1
+#define USE_BVH 0
 #endif
 
 #define BACKGROUND_COLOR (glm::vec3(0.0f))

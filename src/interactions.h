@@ -49,4 +49,4 @@ __host__ __device__ void scatterRay(
     glm::vec3* dev_normals,
     glm::vec3* dev_albedo,
     int idx,
-    int iter);
+    int depth);
