@@ -568,6 +568,8 @@ __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iteration
     if (index < nPaths)
     {
         PathSegment iterationPath = iterationPaths[index];
+        iterationPath.color += glm::vec3(0.1f, 0.1f, 0.1f);
+        iterationPath.color *= 1.1f;
         image[iterationPath.pixelIndex] += iterationPath.color * iterationPath.weight;
     }
 }
