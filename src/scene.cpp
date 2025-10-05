@@ -146,8 +146,38 @@ Scene::Scene(string filename)
     }
 }
 
+std::vector<CpuTexture> loadGLTFTextures(const tinygltf::Model& model)
+{
+    std::vector<CpuTexture> textures;
+    textures.reserve(model.images.size());
 
-std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
+    for (size_t i = 0; i < model.images.size(); ++i)
+    {
+        const auto& img = model.images[i];
+        CpuTexture tex;
+
+        if (img.width <= 0 || img.height <= 0 || img.image.empty())
+        {
+            std::cerr << "[Warning] Texture " << i
+                << " skipped (empty or unsupported format, mimeType="
+                << img.mimeType << ")\n";
+            textures.push_back(tex);
+            continue;
+        }
+
+        tex.width = img.width;
+        tex.height = img.height;
+        tex.comp = img.component;
+        tex.data = img.image;  // copy raw bytes (PNG/JPG decoded by TinyGLTF)
+
+        textures.push_back(std::move(tex));
+    }
+
+    return textures;
+}
+
+
+std::vector<Triangle> loadGLTFMesh(const std::string& filename, std::vector<CpuTexture>* meshTextures) {
     tinygltf::Model model;
     tinygltf::TinyGLTF loader;
     std::string err, warn;
@@ -166,6 +196,9 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
 
     Mesh mesh;
     std::vector<Triangle> triangles;
+
+    std::vector<CpuTexture> textures = loadGLTFTextures(model);
+    meshTextures->insert(meshTextures->end(), textures.begin(), textures.end());
 
     // === Loop over all meshes ===
     for (const auto& gltfMesh : model.meshes) {
@@ -227,6 +260,11 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
                 mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
                 });
 
+            // Texture
+            readAttribute("TEXCOORD_0", [&](size_t i, const float* v) { 
+                mesh.vertices[i].uv = glm::vec2(v[0], v[1]); 
+                });
+
             // Build triangles
             for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
                 uint32_t i0 = mesh.indices[i];
@@ -244,6 +282,9 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
                 tri.n0 = v0.normal;
                 tri.n1 = v1.normal;
                 tri.n2 = v2.normal;
+                tri.uv0 = v0.uv;
+                tri.uv1 = v1.uv;
+                tri.uv2 = v2.uv;
 
                 triangles.push_back(tri);
             }
@@ -316,7 +357,7 @@ void Scene::loadFromJSON(const std::string& jsonName)
             newGeom.type = MESH;
             auto It = p.find("MESHNAME");
             if (It != p.end()) {
-                std::vector<Triangle> tris = loadGLTFMesh(It->get<std::string>());
+                std::vector<Triangle> tris = loadGLTFMesh(It->get<std::string>(), &meshTextures);
 
                 int triStart = meshTriangles.size();
                 meshTriangles.insert(meshTriangles.end(), tris.begin(), tris.end());

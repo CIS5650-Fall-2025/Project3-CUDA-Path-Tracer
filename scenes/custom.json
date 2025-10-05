@@ -88,11 +88,11 @@
         },
         {
             "TYPE": "mesh",
-            "MATERIAL": "specular_white",
-            "MESHNAME": "../mesh/diamond.glb",
-            "TRANS": [ -2.0, 4.0, 2.0 ],
+            "MATERIAL": "diffuse_white",
+            "MESHNAME": "../mesh/melon.glb",
+            "TRANS": [ -2.0, 2.0, 0.0 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
-            "SCALE": [ 2.0, 2.0, 2.0 ]
+            "SCALE": [ 0.2, 0.2, 0.2 ]
         },
         {
             "TYPE": "mesh",

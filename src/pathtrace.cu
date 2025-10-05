@@ -103,6 +103,7 @@ static int* dev_indices = NULL;
 static PathSegment* dev_paths_temp = NULL;
 static int* dev_materialIDs = NULL;
 static Triangle* dev_meshTriangles = NULL;
+static GpuTexture* dev_textures = NULL;
 static BvhNode* dev_bvhNodes = NULL;
 static int* dev_bvhTriIndices = NULL;
 static float lenseRadius = 0.1f;
@@ -125,6 +126,40 @@ static glm::vec3* dev_denoised_image = NULL;
 void InitDataContainer(GuiDataContainer* imGuiData)
 {
     guiData = imGuiData;
+}
+
+std::vector<GpuTexture> ConvertCPUTexturesToGPU(const std::vector<CpuTexture>& cpuTextures)
+{
+    std::vector<GpuTexture> gpuTextures;
+    gpuTextures.reserve(cpuTextures.size());
+
+    for (size_t i = 0; i < cpuTextures.size(); ++i)
+    {
+        const CpuTexture& cpuTex = cpuTextures[i];
+        GpuTexture gpuTex;
+
+        gpuTex.width = cpuTex.width;
+        gpuTex.height = cpuTex.height;
+        gpuTex.comp = cpuTex.comp;
+
+        size_t bytes = static_cast<size_t>(cpuTex.width) *
+            static_cast<size_t>(cpuTex.height) *
+            static_cast<size_t>(cpuTex.comp) *
+            sizeof(unsigned char);
+
+        if (bytes == 0 || cpuTex.data.empty()) {
+            gpuTex.data = nullptr;
+            gpuTextures.push_back(gpuTex);
+            continue;
+        }
+
+        cudaMalloc(&gpuTex.data, bytes);
+        cudaMemcpy(gpuTex.data, cpuTex.data.data(), bytes, cudaMemcpyHostToDevice);
+
+        gpuTextures.push_back(gpuTex);
+    }
+
+    return gpuTextures;
 }
 
 void pathtraceInit(Scene* scene)
@@ -161,6 +196,10 @@ void pathtraceInit(Scene* scene)
         cudaMalloc(&dev_meshTriangles, scene->meshTriangles.size() * sizeof(Triangle));
         cudaMemcpy(dev_meshTriangles, scene->meshTriangles.data(), scene->meshTriangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice);
     }
+
+    auto& gpuTextures = ConvertCPUTexturesToGPU(scene->meshTextures);
+    cudaMalloc(&dev_textures, gpuTextures.size() * sizeof(GpuTexture));
+    cudaMemcpy(dev_textures, gpuTextures.data(), gpuTextures.size() * sizeof(GpuTexture), cudaMemcpyHostToDevice);
 
     //denoise 
 
@@ -333,7 +372,8 @@ __global__ void computeIntersections(
     ShadeableIntersection* intersections,
     Triangle* dev_triangles,
     BvhNode* bvhNodes,
-    int* bvhTriIndices)
+    int* bvhTriIndices,
+    GpuTexture* dev_textures)
 {
     int path_index = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -373,7 +413,7 @@ __global__ void computeIntersections(
             }
             // TODO: add more intersection tests here... triangle? metaball? CSG?
             else {
-                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices);
+                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices, pathSegment.texColor, dev_textures);
             }
 
             // Compute the minimum t from the intersection tests to determine what
@@ -660,7 +700,8 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             dev_intersections,
             dev_meshTriangles,
             dev_bvhNodes,
-            dev_bvhTriIndices
+            dev_bvhTriIndices,
+            dev_textures
         );
         checkCUDAError("trace one bounce");
         cudaDeviceSynchronize();

@@ -21,6 +21,25 @@ enum GeomType
     MESH
 };
 
+struct LoadedTexture{
+    int width = 0, height = 0, comp = 0;
+    std::vector<unsigned char> data;
+};
+
+struct CpuTexture {
+    int width = 0;
+    int height = 0;
+    int comp = 0;
+    std::vector<unsigned char> data;
+};
+
+struct GpuTexture {
+    int width;
+    int height;
+    int comp;
+    unsigned char* data;
+};
+
 struct Ray
 {
     glm::vec3 origin;
@@ -48,6 +67,10 @@ struct Triangle
     glm::vec3 n0;
     glm::vec3 n1;
     glm::vec3 n2;
+
+    glm::vec2 uv0;
+    glm::vec2 uv1;
+    glm::vec2 uv2;
 };
 
 
@@ -119,6 +142,7 @@ struct PathSegment
 {
     Ray ray;
     glm::vec3 color;
+    glm::vec3 texColor;
     int pixelIndex;
     int remainingBounces;
     float weight;

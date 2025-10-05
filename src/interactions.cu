@@ -78,6 +78,10 @@ __host__ __device__ inline bool russianRoulette(
     return true;
 }
 
+__host__ __device__ inline bool isNearZero(const glm::vec3& v, float eps = 1e-6f)
+{
+    return (fabsf(v.x) < eps && fabsf(v.y) < eps && fabsf(v.z) < eps);
+}
 
 __host__ __device__ void scatterRay(
     PathSegment & pathSegment,
@@ -172,13 +176,16 @@ __host__ __device__ void scatterRay(
             return;
         }
     }
+   
     //diffuse
+    glm::vec3 color = isNearZero(pathSegment.texColor) ? m.color : pathSegment.texColor;
+
     glm::vec3 outDir = calculateRandomDirectionInHemisphere(N, rng);
     pathSegment.ray.direction = glm::normalize(outDir);
     pathSegment.ray.origin = intersect + 0.01f * pathSegment.ray.direction;
-    pathSegment.color *= m.color;
+    pathSegment.color *= color;
     if (depth == 1) {
         dev_normals[pathSegment.pixelIndex] += N;
-        dev_albedo[pathSegment.pixelIndex] += m.color;
+        dev_albedo[pathSegment.pixelIndex] += color;
     }
 }
