@@ -15,15 +15,9 @@
 #include <unordered_map>
 #include <algorithm>
 #include <limits>
-#include <GL/glew.h> 
 
 using namespace std;
 using json = nlohmann::json;
-
-struct LoadedTexture {
-    int width = 0, height = 0, comp = 0;
-    std::vector<unsigned char> data;
-};
 
 #if USE_BVH
     constexpr int BVH_LEAF_TRIANGLE_COUNT = 4;
@@ -153,239 +147,88 @@ Scene::Scene(string filename)
 }
 
 
-//std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
-//    tinygltf::Model model;
-//    tinygltf::TinyGLTF loader;
-//    std::string err, warn;
-//
-//    bool ret;
-//    if (filename.rfind(".glb") != std::string::npos) {
-//        ret = loader.LoadBinaryFromFile(&model, &err, &warn, filename); // GLB
-//    }
-//    else {
-//        ret = loader.LoadASCIIFromFile(&model, &err, &warn, filename); // glTF
-//    }
-//
-//    if (!warn.empty()) std::cout << "Warn: " << warn << std::endl;
-//    if (!err.empty())  std::cerr << "Err: " << err << std::endl;
-//    if (!ret) throw std::runtime_error("Failed to load glTF file: " + filename);
-//
-//    Mesh mesh;
-//    std::vector<Triangle> triangles;
-//
-//    // === Loop over all meshes ===
-//    for (const auto& gltfMesh : model.meshes) {
-//        // Each mesh can have multiple primitives
-//        for (const auto& primitive : gltfMesh.primitives) {
-//            Mesh mesh;
-//
-//            // ===== Indices =====
-//            {
-//                const tinygltf::Accessor& accessor = model.accessors[primitive.indices];
-//                const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
-//                const tinygltf::Buffer& buffer = model.buffers[view.buffer];
-//
-//                const void* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
-//                size_t indexCount = accessor.count;
-//
-//                if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
-//                    const uint16_t* buf = static_cast<const uint16_t*>(dataPtr);
-//                    for (size_t i = 0; i < indexCount; i++) {
-//                        mesh.indices.push_back(static_cast<uint32_t>(buf[i]));
-//                    }
-//                }
-//                else if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
-//                    const uint32_t* buf = static_cast<const uint32_t*>(dataPtr);
-//                    for (size_t i = 0; i < indexCount; i++) {
-//                        mesh.indices.push_back(buf[i]);
-//                    }
-//                }
-//            }
-//
-//            // ===== Attributes =====
-//            size_t vertexCount = model.accessors[primitive.attributes.find("POSITION")->second].count;
-//            mesh.vertices.resize(vertexCount);
-//
-//            auto readAttribute = [&](const std::string& name, auto setter) {
-//                auto it = primitive.attributes.find(name);
-//                if (it == primitive.attributes.end()) return;
-//
-//                const tinygltf::Accessor& accessor = model.accessors[it->second];
-//                const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
-//                const tinygltf::Buffer& buffer = model.buffers[view.buffer];
-//
-//                const unsigned char* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
-//                size_t stride = accessor.ByteStride(view);
-//
-//                for (size_t i = 0; i < accessor.count; i++) {
-//                    const float* v = reinterpret_cast<const float*>(dataPtr + stride * i);
-//                    setter(i, v);
-//                }
-//                };
-//
-//            // Position
-//            readAttribute("POSITION", [&](size_t i, const float* v) {
-//                mesh.vertices[i].position = glm::vec3(v[0], v[1], v[2]);
-//                });
-//
-//            // Normal
-//            readAttribute("NORMAL", [&](size_t i, const float* v) {
-//                mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
-//                });
-//
-//            // Build triangles
-//            for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-//                uint32_t i0 = mesh.indices[i];
-//                uint32_t i1 = mesh.indices[i + 1];
-//                uint32_t i2 = mesh.indices[i + 2];
-//
-//                const Vertex& v0 = mesh.vertices[i0];
-//                const Vertex& v1 = mesh.vertices[i1];
-//                const Vertex& v2 = mesh.vertices[i2];
-//
-//                Triangle tri;
-//                tri.v0 = v0.position;
-//                tri.v1 = v1.position;
-//                tri.v2 = v2.position;
-//                tri.n0 = v0.normal;
-//                tri.n1 = v1.normal;
-//                tri.n2 = v2.normal;
-//
-//                triangles.push_back(tri);
-//            }
-//        }
-//    }
-//
-//    return triangles;
-//}
-
-
-
-std::vector<LoadedTexture> loadGLTFTextures(const tinygltf::Model& model)
-{
-    std::vector<LoadedTexture> textures;
-    textures.reserve(model.images.size());
-
-    for (const auto& img : model.images)
-    {
-        LoadedTexture tex;
-        tex.width = img.width;
-        tex.height = img.height;
-        tex.comp = img.component;
-        tex.data = img.image;
-        textures.push_back(tex);
-    }
-
-    return textures;
-}
-
-std::vector<Triangle> Scene::loadGLTFMesh(const std::string& filename)
-{
+std::vector<Triangle> loadGLTFMesh(const std::string& filename) {
     tinygltf::Model model;
     tinygltf::TinyGLTF loader;
     std::string err, warn;
 
-    bool ret = (filename.rfind(".glb") != std::string::npos)
-        ? loader.LoadBinaryFromFile(&model, &err, &warn, filename)
-        : loader.LoadASCIIFromFile(&model, &err, &warn, filename);
+    bool ret;
+    if (filename.rfind(".glb") != std::string::npos) {
+        ret = loader.LoadBinaryFromFile(&model, &err, &warn, filename); // GLB
+    }
+    else {
+        ret = loader.LoadASCIIFromFile(&model, &err, &warn, filename); // glTF
+    }
 
     if (!warn.empty()) std::cout << "Warn: " << warn << std::endl;
     if (!err.empty())  std::cerr << "Err: " << err << std::endl;
     if (!ret) throw std::runtime_error("Failed to load glTF file: " + filename);
 
-    // store textures in Scene for CUDA upload later
-    std::vector<LoadedTexture> cpuTextures = loadGLTFTextures(model);
-
+    Mesh mesh;
     std::vector<Triangle> triangles;
 
-    for (const auto& gltfMesh : model.meshes)
-    {
-        for (const auto& primitive : gltfMesh.primitives)
-        {
+    // === Loop over all meshes ===
+    for (const auto& gltfMesh : model.meshes) {
+        // Each mesh can have multiple primitives
+        for (const auto& primitive : gltfMesh.primitives) {
             Mesh mesh;
-            // --- Indices ---
+
+            // ===== Indices =====
             {
                 const tinygltf::Accessor& accessor = model.accessors[primitive.indices];
                 const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
                 const tinygltf::Buffer& buffer = model.buffers[view.buffer];
-                const unsigned char* base = buffer.data.data() + view.byteOffset + accessor.byteOffset;
-                size_t count = accessor.count;
 
-                switch (accessor.componentType)
-                {
-                case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT: {
-                    const uint16_t* p = reinterpret_cast<const uint16_t*>(base);
-                    for (size_t i = 0; i < count; i++) mesh.indices.push_back(p[i]);
-                    break;
+                const void* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+                size_t indexCount = accessor.count;
+
+                if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
+                    const uint16_t* buf = static_cast<const uint16_t*>(dataPtr);
+                    for (size_t i = 0; i < indexCount; i++) {
+                        mesh.indices.push_back(static_cast<uint32_t>(buf[i]));
+                    }
                 }
-                case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT: {
-                    const uint32_t* p = reinterpret_cast<const uint32_t*>(base);
-                    mesh.indices.insert(mesh.indices.end(), p, p + count);
-                    break;
-                }
-                case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE: {
-                    const uint8_t* p = reinterpret_cast<const uint8_t*>(base);
-                    for (size_t i = 0; i < count; i++) mesh.indices.push_back(p[i]);
-                    break;
-                }
-                default:
-                    throw std::runtime_error("Unsupported index type");
+                else if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
+                    const uint32_t* buf = static_cast<const uint32_t*>(dataPtr);
+                    for (size_t i = 0; i < indexCount; i++) {
+                        mesh.indices.push_back(buf[i]);
+                    }
                 }
             }
 
-            // --- Vertex attributes ---
-            auto posIt = primitive.attributes.find("POSITION");
-            if (posIt == primitive.attributes.end()) continue;
-            const tinygltf::Accessor& posAcc = model.accessors[posIt->second];
-            mesh.vertices.resize(posAcc.count);
+            // ===== Attributes =====
+            size_t vertexCount = model.accessors[primitive.attributes.find("POSITION")->second].count;
+            mesh.vertices.resize(vertexCount);
 
-            auto read3 = [&](const std::string& name, auto setter)
-                {
-                    auto it = primitive.attributes.find(name);
-                    if (it == primitive.attributes.end()) return;
-                    const tinygltf::Accessor& acc = model.accessors[it->second];
-                    const tinygltf::BufferView& view = model.bufferViews[acc.bufferView];
-                    const tinygltf::Buffer& buffer = model.buffers[view.buffer];
-                    const unsigned char* base = buffer.data.data() + view.byteOffset + acc.byteOffset;
-                    size_t stride = acc.ByteStride(view);
-                    for (size_t i = 0; i < acc.count; i++)
-                    {
-                        const float* v = reinterpret_cast<const float*>(base + i * stride);
-                        setter(i, v);
-                    }
-                };
+            auto readAttribute = [&](const std::string& name, auto setter) {
+                auto it = primitive.attributes.find(name);
+                if (it == primitive.attributes.end()) return;
 
-            auto read2 = [&](const std::string& name, auto setter)
-                {
-                    auto it = primitive.attributes.find(name);
-                    if (it == primitive.attributes.end()) return;
-                    const tinygltf::Accessor& acc = model.accessors[it->second];
-                    const tinygltf::BufferView& view = model.bufferViews[acc.bufferView];
-                    const tinygltf::Buffer& buffer = model.buffers[view.buffer];
-                    const unsigned char* base = buffer.data.data() + view.byteOffset + acc.byteOffset;
-                    size_t stride = acc.ByteStride(view);
-                    for (size_t i = 0; i < acc.count; i++)
-                    {
-                        const float* v = reinterpret_cast<const float*>(base + i * stride);
-                        setter(i, v);
-                    }
+                const tinygltf::Accessor& accessor = model.accessors[it->second];
+                const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+                const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+
+                const unsigned char* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+                size_t stride = accessor.ByteStride(view);
+
+                for (size_t i = 0; i < accessor.count; i++) {
+                    const float* v = reinterpret_cast<const float*>(dataPtr + stride * i);
+                    setter(i, v);
+                }
                 };
 
             // Position
-            read3("POSITION", [&](size_t i, const float* v)
-                { mesh.vertices[i].position = glm::vec3(v[0], v[1], v[2]); });
+            readAttribute("POSITION", [&](size_t i, const float* v) {
+                mesh.vertices[i].position = glm::vec3(v[0], v[1], v[2]);
+                });
 
             // Normal
-            read3("NORMAL", [&](size_t i, const float* v)
-                { mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]); });
-
-            // Texcoords
-            read2("TEXCOORD_0", [&](size_t i, const float* v)
-                { mesh.vertices[i].uv = glm::vec2(v[0], v[1]); });
+            readAttribute("NORMAL", [&](size_t i, const float* v) {
+                mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
+                });
 
             // Build triangles
-            for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
-            {
+            for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
                 uint32_t i0 = mesh.indices[i];
                 uint32_t i1 = mesh.indices[i + 1];
                 uint32_t i2 = mesh.indices[i + 2];
@@ -395,9 +238,12 @@ std::vector<Triangle> Scene::loadGLTFMesh(const std::string& filename)
                 const Vertex& v2 = mesh.vertices[i2];
 
                 Triangle tri;
-                tri.v0 = v0.position; tri.v1 = v1.position; tri.v2 = v2.position;
-                tri.n0 = v0.normal; tri.n1 = v1.normal; tri.n2 = v2.normal;
-                tri.uv0 = v0.uv; tri.uv1 = v1.uv; tri.uv2 = v2.uv;
+                tri.v0 = v0.position;
+                tri.v1 = v1.position;
+                tri.v2 = v2.position;
+                tri.n0 = v0.normal;
+                tri.n1 = v1.normal;
+                tri.n2 = v2.normal;
 
                 triangles.push_back(tri);
             }

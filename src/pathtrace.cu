@@ -162,24 +162,6 @@ void pathtraceInit(Scene* scene)
         cudaMemcpy(dev_meshTriangles, scene->meshTriangles.data(), scene->meshTriangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice);
     }
 
-    //texture loading
-    for (auto& tex : scene->getTextures()) {
-        for (int y = 0; y < tex.height; ++y) {
-            for (int x = 0; x < tex.width; ++x) {
-                int i = (y * tex.width + x) * tex.comp;
-                glm::vec3 color(
-                    tex.data[i] / 255.f,
-                    tex.data[i + 1] / 255.f,
-                    tex.data[i + 2] / 255.f);
-                host_textures.push_back(color);
-            }
-        }
-    }
-
-    cudaMalloc(&dev_textures, sizeof(glm::vec3) * host_textures.size());
-    cudaMemcpy(dev_textures, host_textures.data(),
-        sizeof(glm::vec3) * host_textures.size(), cudaMemcpyHostToDevice);
-
     //denoise 
 
     cudaMalloc(&dev_normals, pixelcount * sizeof(glm::vec3));
@@ -191,6 +173,7 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_denoised_image, pixelcount * sizeof(glm::vec3));
     cudaMemset(dev_denoised_image, 0, pixelcount * sizeof(glm::vec3));
     
+
     device = oidn::newDevice(oidn::DeviceType::CUDA);
     device.commit();
 
@@ -199,6 +182,7 @@ void pathtraceInit(Scene* scene)
     albedoBuf = device.newBuffer(pixelcount * sizeof(glm::vec3));
 
     filter = device.newFilter("RT");
+
 
     albedoFilter = device.newFilter("RT");
     albedoFilter.setImage("albedo", albedoBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
@@ -209,6 +193,7 @@ void pathtraceInit(Scene* scene)
     normalFilter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
     normalFilter.setImage("output", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
     normalFilter.commit();
+
 
     filter.setImage("color", colorBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);
     filter.setImage("normal", normalBuf, oidn::Format::Float3, cam.resolution.x, cam.resolution.y);

@@ -48,10 +48,6 @@ struct Triangle
     glm::vec3 n0;
     glm::vec3 n1;
     glm::vec3 n2;
-
-    glm::vec2 uv0;
-    glm::vec2 uv1;
-    glm::vec2 uv2;
 };
 
 
@@ -92,11 +88,6 @@ struct Material
     float indexOfRefraction;
     float emittance;
     float roughness;
-    unsigned int textureID = 0;
-
-    int textureWidth = 0;
-    int textureHeight = 0;
-    int textureIndex = -1;
 };
 
 struct Camera
