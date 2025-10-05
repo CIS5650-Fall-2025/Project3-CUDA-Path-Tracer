@@ -25,7 +25,7 @@
         "specular_white":
         {
             "TYPE":"Specular",
-            "RGB":[0.98, 0.98, 0.98],
+            "RGB":[0.8, 0.8, 0.8],
             "ROUGHNESS":0.0
         },
         "refract_white":
@@ -45,8 +45,8 @@
         "EYE":[0.0,5.0,10.5],
         "LOOKAT":[0.0,5.0,0.0],
         "UP":[0.0,1.0,0.0],
-        "RADIUS": 0.3,
-        "FOCAL": 10
+        "RADIUS": 0,
+        "FOCAL": 0
     },
     "Objects":
     [
@@ -94,7 +94,7 @@
         },
         {
             "TYPE":"sphere",
-            "MATERIAL":"specular_white",
+            "MATERIAL":"refract_white",
             "TRANS":[-1.0,4.0,-1.0],
             "ROTAT":[0.0,0.0,0.0],
             "SCALE":[3.0,3.0,3.0]
