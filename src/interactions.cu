@@ -178,7 +178,10 @@ __host__ __device__ void scatterRay(
     }
    
     //diffuse
-    glm::vec3 color = isNearZero(pathSegment.texColor) ? m.color : pathSegment.texColor;
+    glm::vec3 color = m.color;
+    if(!isNearZero(pathSegment.texColor)) {
+        color = pathSegment.texColor;
+    }
 
     glm::vec3 outDir = calculateRandomDirectionInHemisphere(N, rng);
     pathSegment.ray.direction = glm::normalize(outDir);

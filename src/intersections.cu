@@ -252,7 +252,6 @@ __host__ __device__ float meshIntersectionTest(
         return -1.f;
     }
 
-
     glm::vec3 ro = multiplyMV(mesh.inverseTransform, glm::vec4(r.origin, 1.0f));
     glm::vec3 rd = glm::normalize(multiplyMV(mesh.inverseTransform, glm::vec4(r.direction, 0.0f)));
 

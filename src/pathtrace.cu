@@ -30,7 +30,7 @@
 
 #define SORTBYMATERIAL 1
 
-#define DOF 1
+#define DOF 0
 
 
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
@@ -65,6 +65,16 @@ thrust::default_random_engine makeSeededRandomEngine(int iter, int index, int de
     return thrust::default_random_engine(h);
 }
 
+__device__ glm::vec3 ACES(glm::vec3 x)
+{
+    const float a = 2.51f;
+    const float b = 0.03f;
+    const float c = 2.43f;
+    const float d = 0.59f;
+    const float e = 0.14f;
+    return glm::clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0f, 1.0f);
+}
+
 //Kernel that writes the image to the OpenGL PBO directly.
 __global__ void sendImageToPBO(uchar4* pbo, glm::ivec2 resolution, int iter, glm::vec3* image)
 {
@@ -74,18 +84,23 @@ __global__ void sendImageToPBO(uchar4* pbo, glm::ivec2 resolution, int iter, glm
     if (x < resolution.x && y < resolution.y)
     {
         int index = x + (y * resolution.x);
-        glm::vec3 pix = image[index];
 
-        glm::ivec3 color;
-        color.x = glm::clamp((int)(pix.x / iter * 255.0), 0, 255);
-        color.y = glm::clamp((int)(pix.y / iter * 255.0), 0, 255);
-        color.z = glm::clamp((int)(pix.z / iter * 255.0), 0, 255);
+        glm::vec3 color = image[index] / (float)iter;
+        float exposure = 1.5f;    
+        color *= exposure;
+        color = ACES(color);
+        color = glm::pow(color, glm::vec3(1.0f / 2.2f));
 
-        // Each thread writes one pixel location in the texture (textel)
-        pbo[index].w = 0;
-        pbo[index].x = color.x;
-        pbo[index].y = color.y;
-        pbo[index].z = color.z;
+        float saturation = 1.2f;
+        float luma = dot(color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+        color = glm::mix(glm::vec3(luma), color, saturation);
+
+        float contrast = 1.1f;
+        color = (color - 0.5f) * contrast + 0.5f;
+
+        color = glm::clamp(color, 0.0f, 1.0f);
+        glm::ivec3 finalColor = glm::ivec3(color * 255.0f);
+        pbo[index] = make_uchar4(finalColor.x, finalColor.y, finalColor.z, 255);
     }
 }
 
@@ -386,6 +401,7 @@ __global__ void computeIntersections(
     if (path_index < num_paths)
     {
         PathSegment pathSegment = pathSegments[path_index];
+        pathSegments[path_index].texColor = glm::vec3(0.0f);
 
         float t;
         glm::vec3 intersect_point;
@@ -413,7 +429,7 @@ __global__ void computeIntersections(
             }
             // TODO: add more intersection tests here... triangle? metaball? CSG?
             else {
-                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices, pathSegment.texColor, dev_textures);
+                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices, pathSegments[path_index].texColor, dev_textures);
             }
 
             // Compute the minimum t from the intersection tests to determine what
@@ -599,7 +615,6 @@ __global__ void ApplyDenoiseResults(int nPaths, glm::vec3* image, glm::vec3* col
     }
 }
 
-
 // Add the current iteration's output to the overall image
 __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iterationPaths)
 {
@@ -608,8 +623,6 @@ __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iteration
     if (index < nPaths)
     {
         PathSegment iterationPath = iterationPaths[index];
-        iterationPath.color += glm::vec3(0.1f, 0.1f, 0.1f);
-        iterationPath.color *= 1.1f;
         image[iterationPath.pixelIndex] += iterationPath.color * iterationPath.weight;
     }
 }

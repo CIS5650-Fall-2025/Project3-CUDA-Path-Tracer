@@ -90,9 +90,9 @@
             "TYPE": "mesh",
             "MATERIAL": "diffuse_white",
             "MESHNAME": "../mesh/melon.glb",
-            "TRANS": [ -2.0, 2.0, 0.0 ],
+            "TRANS": [ -1.0, 2.0, 0.0 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
-            "SCALE": [ 0.2, 0.2, 0.2 ]
+            "SCALE": [ 0.15, 0.15, 0.15 ]
         },
         {
             "TYPE": "mesh",
