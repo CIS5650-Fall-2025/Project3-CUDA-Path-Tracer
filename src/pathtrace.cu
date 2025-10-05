@@ -13,7 +13,6 @@
 #include <thrust/device_ptr.h>
 #include <thrust/iterator/zip_iterator.h>
 #include <thrust/tuple.h>
-#include <vector>
 
 #include "sceneStructs.h"
 #include "scene.h"
@@ -120,8 +119,6 @@ static oidn::FilterRef albedoFilter;
 static glm::vec3* dev_normals;
 static glm::vec3* dev_albedo;
 static glm::vec3* dev_denoised_image = NULL;
-static glm::vec3* dev_textures = NULL;
-static std::vector<glm::vec3> host_textures;
 
 
 
@@ -146,65 +143,7 @@ void pathtraceInit(Scene* scene)
     cudaMemcpy(dev_geoms, scene->geoms.data(), scene->geoms.size() * sizeof(Geom), cudaMemcpyHostToDevice);
 
     cudaMalloc(&dev_materials, scene->materials.size() * sizeof(Material));
-    //cudaMemcpy(dev_materials, scene->materials.data(), scene->materials.size() * sizeof(Material), cudaMemcpyHostToDevice);
-
-    if (dev_textures != NULL)
-    {
-        cudaFree(dev_textures);
-        dev_textures = NULL;
-    }
-    host_textures.clear();
-
-    std::vector<Material> hostMaterials = scene->materials;
-    const auto& sceneTextures = scene->getTextures();
-    std::vector<int> textureOffsets(sceneTextures.size(), 0);
-
-    for (size_t texIdx = 0; texIdx < sceneTextures.size(); ++texIdx)
-    {
-        const LoadedTexture& tex = sceneTextures[texIdx];
-        textureOffsets[texIdx] = static_cast<int>(host_textures.size());
-
-        for (int y = 0; y < tex.height; ++y)
-        {
-            for (int x = 0; x < tex.width; ++x)
-            {
-                int baseIndex = (y * tex.width + x) * tex.comp;
-                float r = tex.comp >= 1 ? tex.data[baseIndex] / 255.f : 0.f;
-                float g = tex.comp >= 2 ? tex.data[baseIndex + 1] / 255.f : r;
-                float b = tex.comp >= 3 ? tex.data[baseIndex + 2] / 255.f : r;
-                host_textures.emplace_back(r, g, b);
-            }
-        }
-    }
-
-    for (auto& material : hostMaterials)
-    {
-        if (material.textureIndex >= 0)
-        {
-            if (material.textureIndex < static_cast<int>(textureOffsets.size()))
-            {
-                material.textureIndex = textureOffsets[material.textureIndex];
-            }
-            else
-            {
-                material.textureIndex = -1;
-                material.textureWidth = 0;
-                material.textureHeight = 0;
-            }
-        }
-    }
-
-    if (!host_textures.empty())
-    {
-        cudaMalloc(&dev_textures, sizeof(glm::vec3) * host_textures.size());
-        cudaMemcpy(dev_textures, host_textures.data(),
-            sizeof(glm::vec3) * host_textures.size(), cudaMemcpyHostToDevice);
-    }
-
-    if (!hostMaterials.empty())
-    {
-        cudaMemcpy(dev_materials, hostMaterials.data(), hostMaterials.size() * sizeof(Material), cudaMemcpyHostToDevice);
-    }
+    cudaMemcpy(dev_materials, scene->materials.data(), scene->materials.size() * sizeof(Material), cudaMemcpyHostToDevice);
 
     cudaMalloc(&dev_intersections, pixelcount * sizeof(ShadeableIntersection));
     cudaMemset(dev_intersections, 0, pixelcount * sizeof(ShadeableIntersection));
@@ -222,6 +161,24 @@ void pathtraceInit(Scene* scene)
         cudaMalloc(&dev_meshTriangles, scene->meshTriangles.size() * sizeof(Triangle));
         cudaMemcpy(dev_meshTriangles, scene->meshTriangles.data(), scene->meshTriangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice);
     }
+
+    //texture loading
+    for (auto& tex : scene->getTextures()) {
+        for (int y = 0; y < tex.height; ++y) {
+            for (int x = 0; x < tex.width; ++x) {
+                int i = (y * tex.width + x) * tex.comp;
+                glm::vec3 color(
+                    tex.data[i] / 255.f,
+                    tex.data[i + 1] / 255.f,
+                    tex.data[i + 2] / 255.f);
+                host_textures.push_back(color);
+            }
+        }
+    }
+
+    cudaMalloc(&dev_textures, sizeof(glm::vec3) * host_textures.size());
+    cudaMemcpy(dev_textures, host_textures.data(),
+        sizeof(glm::vec3) * host_textures.size(), cudaMemcpyHostToDevice);
 
     //denoise 
 
@@ -293,9 +250,6 @@ void pathtraceFree()
     cudaFree(dev_normals);
     cudaFree(dev_albedo);
     cudaFree(dev_denoised_image);
-    cudaFree(dev_textures);
-    dev_textures = NULL;
-    host_textures.clear();
 #if USE_BVH
     cudaFree(dev_bvhNodes);
     cudaFree(dev_bvhTriIndices);
@@ -417,10 +371,6 @@ __global__ void computeIntersections(
 
         glm::vec3 tmp_intersect;
         glm::vec3 tmp_normal;
-        glm::vec2 tmp_uv(0.0f);
-        int tmp_materialId = -1;
-        glm::vec2 best_uv(0.0f);
-        int best_materialId = -1;
 
         // naive parse through global geoms
 
@@ -438,7 +388,7 @@ __global__ void computeIntersections(
             }
             // TODO: add more intersection tests here... triangle? metaball? CSG?
             else {
-                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices, tmp_uv, tmp_materialId);
+                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices);
             }
 
             // Compute the minimum t from the intersection tests to determine what
@@ -449,30 +399,20 @@ __global__ void computeIntersections(
                 hit_geom_index = i;
                 intersect_point = tmp_intersect;
                 normal = tmp_normal;
-                best_materialId = geoms[i].materialid;
-                best_uv = glm::vec2(0.0f);
-                if (geom.type == MESH) {
-                    best_uv = tmp_uv;
-                    if (tmp_materialId >= 0) {
-                        best_materialId = tmp_materialId;
-                    }
-                }
             }
         }
 
         if (hit_geom_index == -1)
         {
             intersections[path_index].t = -1.0f;
-            intersections[path_index].uv = glm::vec2(0.0f);
         }
         else
         {
             // The ray hits something
             intersections[path_index].t = t_min;
-            intersections[path_index].materialId = best_materialId;
+            intersections[path_index].materialId = geoms[hit_geom_index].materialid;
             intersections[path_index].surfaceNormal = normal;
             intersections[path_index].intersectPoint = intersect_point;
-            intersections[path_index].uv = best_uv;
         }
     }
 }
@@ -492,7 +432,6 @@ __global__ void shadeMaterial(
     ShadeableIntersection* shadeableIntersections,
     PathSegment* pathSegments,
     Material* materials,
-    glm::vec3* dev_textures,
     glm::vec3* dev_normals,
     glm::vec3* dev_albedo,
     int depth)
@@ -518,27 +457,6 @@ __global__ void shadeMaterial(
             Material material = materials[intersection.materialId];
             glm::vec3 materialColor = material.color;
 
-            if (material.textureIndex >= 0 && material.textureWidth > 0 && material.textureHeight > 0 && dev_textures != nullptr)
-            {
-                float u = intersection.uv.x;
-                float v = intersection.uv.y;
-                u = u - floorf(u);
-                v = v - floorf(v);
-                if (u < 0.0f) u += 1.0f;
-                if (v < 0.0f) v += 1.0f;
-
-                int texWidth = material.textureWidth;
-                int texHeight = material.textureHeight;
-                if (texWidth > 0 && texHeight > 0)
-                {
-                    int x = glm::clamp(static_cast<int>(u * (texWidth - 1)), 0, texWidth - 1);
-                    int y = glm::clamp(static_cast<int>((1.0f - v) * (texHeight - 1)), 0, texHeight - 1);
-                    int texelIndex = material.textureIndex + y * texWidth + x;
-                    glm::vec3 texelColor = dev_textures[texelIndex];
-                    materialColor *= texelColor;
-                }
-            }
-
             // If the material indicates that the object was a light, "light" the ray
             if (material.emittance > 0.0f) {
                 pathSegments[idx].color *= (materialColor * material.emittance);
@@ -552,7 +470,6 @@ __global__ void shadeMaterial(
             // like what you would expect from shading in a rasterizer like OpenGL.
             // TODO: replace this! you should be able to start with basically a one-liner
             else {
-                material.color = materialColor;
                 scatterRay(pathSegments[idx], intersection.intersectPoint,intersection.surfaceNormal,material, rng, dev_normals, dev_albedo, idx, depth);
             }
             // If there was no intersection, color the ray black.
@@ -792,7 +709,6 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             dev_intersections,
             dev_paths,
             dev_materials,
-            dev_textures,
             dev_normals,
             dev_albedo,
             depth

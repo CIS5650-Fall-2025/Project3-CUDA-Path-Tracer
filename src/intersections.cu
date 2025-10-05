@@ -164,9 +164,7 @@ __host__ __device__ void triangleIntersectionTest(
     glm::vec3& hitPoint,
     glm::vec3& hitNormal,
     bool& found,
-    float EPSILON,
-    glm::vec2& hitUV,
-    int& hitMaterialId)
+    float EPSILON)
 {
     glm::vec3 A = tri.v0;
     glm::vec3 B = tri.v1;
@@ -198,8 +196,6 @@ __host__ __device__ void triangleIntersectionTest(
         t_min = t;
         hitPoint = P;
         hitNormal = glm::normalize(alpha * tri.n0 + beta * tri.n1 + gamma * tri.n2);
-        hitUV = alpha * tri.uv0 + beta * tri.uv1 + gamma * tri.uv2;
-        hitMaterialId = tri.materialId;
         found = true;
     }
 }
@@ -212,9 +208,7 @@ __host__ __device__ float meshIntersectionTest(
     bool& outside,
     Triangle* dev_triangles,
     BvhNode* bvhNodes,
-    int* bvhTriIndices,
-    glm::vec2& uv,
-    int& materialId)
+    int* bvhTriIndices)
 {
     if (dev_triangles == nullptr)
     {
@@ -234,8 +228,6 @@ __host__ __device__ float meshIntersectionTest(
     float t_min = FLT_MAX;
     glm::vec3 hitPoint(0.f);
     glm::vec3 hitNormal(0.f);
-    glm::vec2 hitUV(0.f);
-    int hitMaterialId = -1;
     bool found = false;
     float EPSILON = 0.0001f;
 
@@ -269,9 +261,7 @@ __host__ __device__ float meshIntersectionTest(
                         hitPoint,
                         hitNormal,
                         found,
-                        EPSILON,
-                        hitUV,
-                        hitMaterialId);
+                        EPSILON);
                 }
             }
             else
@@ -301,9 +291,7 @@ __host__ __device__ float meshIntersectionTest(
                 hitPoint,
                 hitNormal,
                 found,
-                EPSILON,
-                hitUV,
-                hitMaterialId);
+                EPSILON);
         }
     }
 
@@ -311,8 +299,6 @@ __host__ __device__ float meshIntersectionTest(
     
     intersectionPoint = multiplyMV(mesh.transform, glm::vec4(hitPoint, 1.0f));
     normal = glm::normalize(multiplyMV(mesh.invTranspose, glm::vec4(hitNormal, 0.0f)));
-    uv = hitUV;
-    materialId = hitMaterialId;
 
     outside = (glm::dot(r.direction, normal) < 0.0f);
 

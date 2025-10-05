@@ -86,6 +86,4 @@ __host__ __device__ float meshIntersectionTest(
     bool& outside,
     Triangle* dev_triangles,
     BvhNode* bvhNodes,
-    int* bvhTriIndices,
-    glm::vec2& uv,
-    int& materialId);
+    int* bvhTriIndices);

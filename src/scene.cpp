@@ -15,12 +15,15 @@
 #include <unordered_map>
 #include <algorithm>
 #include <limits>
-#include <utility>
 #include <GL/glew.h> 
 
 using namespace std;
 using json = nlohmann::json;
 
+struct LoadedTexture {
+    int width = 0, height = 0, comp = 0;
+    std::vector<unsigned char> data;
+};
 
 #if USE_BVH
     constexpr int BVH_LEAF_TRIANGLE_COUNT = 4;
@@ -257,7 +260,26 @@ Scene::Scene(string filename)
 //}
 
 
-std::vector<Triangle> Scene::loadGLTFMesh(const std::string& filename, int fallbackMaterialId)
+
+std::vector<LoadedTexture> loadGLTFTextures(const tinygltf::Model& model)
+{
+    std::vector<LoadedTexture> textures;
+    textures.reserve(model.images.size());
+
+    for (const auto& img : model.images)
+    {
+        LoadedTexture tex;
+        tex.width = img.width;
+        tex.height = img.height;
+        tex.comp = img.component;
+        tex.data = img.image;
+        textures.push_back(tex);
+    }
+
+    return textures;
+}
+
+std::vector<Triangle> Scene::loadGLTFMesh(const std::string& filename)
 {
     tinygltf::Model model;
     tinygltf::TinyGLTF loader;
@@ -271,72 +293,8 @@ std::vector<Triangle> Scene::loadGLTFMesh(const std::string& filename, int fallb
     if (!err.empty())  std::cerr << "Err: " << err << std::endl;
     if (!ret) throw std::runtime_error("Failed to load glTF file: " + filename);
 
-    // store textures in Scene for CUDA upload later and remember their indices
-    std::vector<int> textureIndexMap(model.textures.size(), -1);
-    for (size_t texIdx = 0; texIdx < model.textures.size(); ++texIdx)
-    {
-        const tinygltf::Texture& tex = model.textures[texIdx];
-        int source = tex.source;
-        if (source < 0 || source >= static_cast<int>(model.images.size()))
-        {
-            continue;
-        }
-
-        const tinygltf::Image& img = model.images[source];
-        LoadedTexture loadedTex;
-        loadedTex.width = img.width;
-        loadedTex.height = img.height;
-        loadedTex.comp = img.component;
-        loadedTex.data = img.image;
-
-        textureIndexMap[texIdx] = static_cast<int>(textures.size());
-        textures.push_back(std::move(loadedTex));
-    }
-
-    // convert glTF materials to scene materials and remember mapping
-    std::vector<int> materialIndexMap(model.materials.size(), -1);
-    for (size_t matIdx = 0; matIdx < model.materials.size(); ++matIdx)
-    {
-        const tinygltf::Material& gltfMaterial = model.materials[matIdx];
-
-        Material material{};
-        material.color = glm::vec3(1.0f);
-        material.specular.exponent = 0.0f;
-        material.specular.color = glm::vec3(1.0f);
-        material.hasReflective = 0.0f;
-        material.hasRefractive = 0.0f;
-        material.indexOfRefraction = 1.0f;
-        material.emittance = 0.0f;
-        material.roughness = 0.0f;
-        material.textureID = 0;
-        material.textureWidth = 0;
-        material.textureHeight = 0;
-        material.textureIndex = -1;
-
-        const auto& pbr = gltfMaterial.pbrMetallicRoughness;
-        if (pbr.baseColorFactor.size() >= 3)
-        {
-            material.color = glm::vec3(
-                static_cast<float>(pbr.baseColorFactor[0]),
-                static_cast<float>(pbr.baseColorFactor[1]),
-                static_cast<float>(pbr.baseColorFactor[2]));
-        }
-
-        if (pbr.baseColorTexture.index >= 0 &&
-            pbr.baseColorTexture.index < static_cast<int>(textureIndexMap.size()))
-        {
-            int sceneTexIdx = textureIndexMap[pbr.baseColorTexture.index];
-            if (sceneTexIdx >= 0 && sceneTexIdx < static_cast<int>(textures.size()))
-            {
-                material.textureIndex = sceneTexIdx;
-                material.textureWidth = textures[sceneTexIdx].width;
-                material.textureHeight = textures[sceneTexIdx].height;
-            }
-        }
-
-        materialIndexMap[matIdx] = static_cast<int>(materials.size());
-        materials.push_back(material);
-    }
+    // store textures in Scene for CUDA upload later
+    std::vector<LoadedTexture> cpuTextures = loadGLTFTextures(model);
 
     std::vector<Triangle> triangles;
 
@@ -440,16 +398,6 @@ std::vector<Triangle> Scene::loadGLTFMesh(const std::string& filename, int fallb
                 tri.v0 = v0.position; tri.v1 = v1.position; tri.v2 = v2.position;
                 tri.n0 = v0.normal; tri.n1 = v1.normal; tri.n2 = v2.normal;
                 tri.uv0 = v0.uv; tri.uv1 = v1.uv; tri.uv2 = v2.uv;
-                tri.materialId = fallbackMaterialId;
-
-                if (primitive.material >= 0 && primitive.material < static_cast<int>(materialIndexMap.size()))
-                {
-                    int sceneMaterialId = materialIndexMap[primitive.material];
-                    if (sceneMaterialId >= 0)
-                    {
-                        tri.materialId = sceneMaterialId;
-                    }
-                }
 
                 triangles.push_back(tri);
             }
@@ -522,14 +470,7 @@ void Scene::loadFromJSON(const std::string& jsonName)
             newGeom.type = MESH;
             auto It = p.find("MESHNAME");
             if (It != p.end()) {
-                std::vector<Triangle> tris = loadGLTFMesh(It->get<std::string>(), MatNameToID[p["MATERIAL"]]);
-
-                for (Triangle& tri : tris) {
-                    if (tri.materialId < 0) {
-                        tri.materialId = MatNameToID[p["MATERIAL"]];
-                    }
-                }
-
+                std::vector<Triangle> tris = loadGLTFMesh(It->get<std::string>());
 
                 int triStart = meshTriangles.size();
                 meshTriangles.insert(meshTriangles.end(), tris.begin(), tris.end());
