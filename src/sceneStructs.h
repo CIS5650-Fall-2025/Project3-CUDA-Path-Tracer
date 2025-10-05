@@ -12,7 +12,74 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    Mesh
+};
+
+struct Triangle
+{
+    glm::vec3 v0;
+    glm::vec3 v1;
+    glm::vec3 v2;
+	glm::vec3 n0;
+	glm::vec3 n1;
+	glm::vec3 n2;
+	int materialid;
+};
+
+struct MeshGeom
+{
+    int materialid;
+    int indexBegin;
+    int count;
+    glm::vec3 bMin;
+    glm::vec3 bMax;
+};
+
+struct BVHNode
+{
+    glm::vec3 bMin;
+    glm::vec3 bMax;
+    int left;
+    int right; 
+    int start;
+    int count;
+};
+
+enum CubeFace {
+    FACE_PX = 0,
+    FACE_NX = 1,
+    FACE_PY = 2,
+    FACE_NY = 3,
+    FACE_PZ = 4,
+    FACE_NZ = 5
+};
+
+struct HostCubeMap 
+{
+    bool loaded = false;
+    float intensity = 1.f;
+    int width[6]{};
+    int height[6]{};
+    std::vector<glm::vec3> faces[6]; 
+};
+
+struct DeviceCubeMap 
+{
+    int width[6];
+    int height[6];
+    glm::vec3* facePtrs[6];
+    float intensity;
+    int hasEnv;
+};
+
+struct HostLatLongEnv 
+{
+    bool loaded = false;
+    int width = 0;
+    int height = 0;
+    std::vector<glm::vec3> pixels;
+    float intensity = 1.f;
 };
 
 struct Ray
@@ -45,6 +112,14 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+    float isThin = 0.f;
+    float flip =0.f;
+
+	float hasSubsurface = 0.f;
+    glm::vec3 sigma_s = glm::vec3(0.f);
+    glm::vec3 sigma_a = glm::vec3(0.f);
+    float hgG = 0.f;
+    float mediumScale = 1.f;
 };
 
 struct Camera
@@ -57,6 +132,10 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+
+	//DOF parameters
+    float lensRadius = 0.f;
+    float focalDistance = 0.f;
 };
 
 struct RenderState
