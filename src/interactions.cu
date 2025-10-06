@@ -1,10 +1,11 @@
 #include "interactions.h"
 
 #include "utilities.h"
+#include "bsdf.h"
 
 #include <thrust/random.h>
 
-__host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
+__device__ glm::vec3 calculateRandomDirectionInHemisphere(
     glm::vec3 normal,
     thrust::default_random_engine &rng)
 {
@@ -42,16 +43,4 @@ __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
     return up * normal
         + cos(around) * over * perpendicularDirection1
         + sin(around) * over * perpendicularDirection2;
-}
-
-__host__ __device__ void scatterRay(
-    PathSegment & pathSegment,
-    glm::vec3 intersect,
-    glm::vec3 normal,
-    const Material &m,
-    thrust::default_random_engine &rng)
-{
-    // TODO: implement this.
-    // A basic implementation of pure-diffuse shading will just call the
-    // calculateRandomDirectionInHemisphere defined above.
 }

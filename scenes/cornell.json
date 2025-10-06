@@ -1,4 +1,5 @@
 {
+	"Environment":"../scenes/environmentmaps/14-Hamarikyu_Bridge_B_3k.hdr",
     "Materials":
     {
         "light":
@@ -25,8 +26,20 @@
         "specular_white":
         {
             "TYPE":"Specular",
+            "RGB":[0.98, 0.98, 0.98]
+        },
+		"fox":
+		{
+			"TYPE":"Diffuse",
             "RGB":[0.98, 0.98, 0.98],
-            "ROUGHNESS":0.0
+			"DIFFUSE":"../scenes/meshes/Fox/Texture.png"
+		},
+		"pbr":
+        {
+            "TYPE":"MicrofacetPBR",
+            "RGB":[0.98, 0.98, 0.98],
+            "ROUGHNESS":0.0,
+			"METALLIC":0.3
         }
     },
     "Camera":
@@ -43,11 +56,11 @@
     "Objects":
     [
         {
-            "TYPE":"cube",
+            "TYPE":"rect",
             "MATERIAL":"light",
-            "TRANS":[0.0,10.0,0.0],
-            "ROTAT":[0.0,0.0,0.0],
-            "SCALE":[3.0,0.3,3.0]
+            "TRANS":[0.0,9.9,0.0],
+            "ROTAT":[90.0,0.0,0.0],
+            "SCALE":[3.0,3.0,0.1]
         },
         {
             "TYPE":"cube",
@@ -86,10 +99,18 @@
         },
         {
             "TYPE":"sphere",
-            "MATERIAL":"specular_white",
+            "MATERIAL":"pbr",
             "TRANS":[-1.0,4.0,-1.0],
             "ROTAT":[0.0,0.0,0.0],
             "SCALE":[3.0,3.0,3.0]
+        },
+		{
+            "TYPE":"mesh",
+            "MATERIAL":["fox"],
+            "TRANS":[2.0,0.01,1.0],
+            "ROTAT":[0.0,-45.0,0.0],
+            "SCALE":[0.06, 0.06, 0.06],
+			"PATH":"../scenes/meshes/Fox/Fox.gltf"
         }
     ]
 }
