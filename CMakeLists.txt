@@ -50,13 +50,21 @@ include_directories(${GLM_INCLUDE_DIRS})
 
 set(headers
     src/image.h
-    src/interactions.h
-    src/intersections.h
     src/glslUtility.hpp
     src/pathtrace.h
     src/scene.h
     src/sceneStructs.h
     src/utilities.h
+    src/bsdf.h
+    src/common.h
+    src/pathtraceImpl.h
+    src/geometry.h
+    src/mesh.h
+    src/MeshLoader/tiny_obj_loader.h
+    src/MeshLoader/tiny_gltf.h
+    src/material.h
+    src/renderproxy.h
+    src/defs.h
 )
 
 set(sources
@@ -64,11 +72,18 @@ set(sources
     src/stb.cpp
     src/image.cpp
     src/glslUtility.cpp
-    src/pathtrace.cu
+    src/pathtrace.cpp
+    src/pathtraceCUDA.cu
     src/intersections.cu
-    src/interactions.cu
     src/scene.cpp
     src/utilities.cpp
+    src/bsdf.cu
+    src/common.cu
+    src/pathtraceImpl.cu
+    src/geometry.cu
+    src/mesh.cpp
+    src/material.cpp
+    src/renderproxy.cu
 )
 
 set(imgui_headers
@@ -106,9 +121,17 @@ source_group("ImGui\\Sources" FILES ${imgui_sources})
 #add_subdirectory(src/ImGui)
 #add_subdirectory(stream_compaction)  # TODO: uncomment if using your stream compaction
 
-add_executable(${CMAKE_PROJECT_NAME} ${sources} ${headers} ${imgui_sources} ${imgui_headers})
+add_library(ImGuiPT STATIC  ${imgui_sources} ${imgui_headers})
+
+add_executable(${CMAKE_PROJECT_NAME} ${sources} ${headers})
+
+target_include_directories(
+    ${CMAKE_PROJECT_NAME} PUBLIC
+    $ENV{CUDA_PATH}/include/cccl
+)
+
 target_link_libraries(${CMAKE_PROJECT_NAME}
-    ${GL_LIBRARIES}
+    ${GL_LIBRARIES} ImGuiPT
     #stream_compaction  # TODO: uncomment if using your stream compaction
 )
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CUDA_SEPARABLE_COMPILATION ON)

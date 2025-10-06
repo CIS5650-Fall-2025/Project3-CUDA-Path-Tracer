@@ -1,113 +1,256 @@
-#include "intersections.h"
+#include <glm/gtx/transform.hpp>
 
-__host__ __device__ float boxIntersectionTest(
-    Geom box,
-    Ray r,
-    glm::vec3 &intersectionPoint,
-    glm::vec3 &normal,
-    bool &outside)
+#include "pathtraceImpl.h"
+#include "geometry.h"
+
+__device__ void IntersectGeometry(
+    glm::vec3& debug,
+    int& hit_geom_index,
+    ShadeableIntersection& OutIntersect,
+    Ray& InRayWorld,
+    int geoms_size,
+    Geom* geoms, float t_max
+)
 {
-    Ray q;
-    q.origin    =                multiplyMV(box.inverseTransform, glm::vec4(r.origin   , 1.0f));
-    q.direction = glm::normalize(multiplyMV(box.inverseTransform, glm::vec4(r.direction, 0.0f)));
+    float t = -1.0f;
+    float t_min = t_max;
+    ShadeableIntersection TempIntersect;
 
-    float tmin = -1e38f;
-    float tmax = 1e38f;
-    glm::vec3 tmin_n;
-    glm::vec3 tmax_n;
-    for (int xyz = 0; xyz < 3; ++xyz)
+    for (int i = 0; i < geoms_size; i++)
     {
-        float qdxyz = q.direction[xyz];
-        /*if (glm::abs(qdxyz) > 0.00001f)*/
+        Geom& geom = geoms[i];
+
+        if (geom.type == CUBE)
         {
-            float t1 = (-0.5f - q.origin[xyz]) / qdxyz;
-            float t2 = (+0.5f - q.origin[xyz]) / qdxyz;
-            float ta = glm::min(t1, t2);
-            float tb = glm::max(t1, t2);
-            glm::vec3 n;
-            n[xyz] = t2 < t1 ? +1 : -1;
-            if (ta > 0 && ta > tmin)
-            {
-                tmin = ta;
-                tmin_n = n;
-            }
-            if (tb < tmax)
-            {
-                tmax = tb;
-                tmax_n = n;
-            }
+            t = boxIntersectionTest(geom, InRayWorld, TempIntersect);
+        }
+        else if (geom.type == SPHERE)
+        {
+            t = sphereIntersectionTest(geom, InRayWorld, TempIntersect);
+        }
+        else if (geom.type == PLANE)
+        {
+            t = planeIntersectionTest(geom, InRayWorld, TempIntersect);
+        }
+#if 1
+        else if (geom.type == MESH && geom.MeshProxy_Device != nullptr)
+        {
+            continue;
+        }
+#else
+        if (geom.type == MESH && geom.MeshProxy_Device != nullptr)
+        {
+            glm::vec3 boxMin = geom.MeshProxy_Device->boxMin;
+            glm::vec3 boxMax = geom.MeshProxy_Device->boxMax;
+            Geom BoundingBox = geom;
+            glm::mat4 BoundingBoxToLocal = glm::translate(glm::scale(glm::mat4(1.f), (boxMax - boxMin)), (boxMax + boxMin) * 0.5f);
+            BoundingBox.transform = BoundingBox.transform * BoundingBoxToLocal;
+            BoundingBox.inverseTransform = glm::inverse(BoundingBox.transform);
+            BoundingBox.invTranspose = glm::transpose(BoundingBox.inverseTransform);
+            t = boxIntersectionTest(BoundingBox, InRayWorld, TempIntersect);
+        }
+#endif
+        if (t > 0.0f && t_min > t)
+        {
+            t_min = t;
+            hit_geom_index = i;
+            OutIntersect = TempIntersect;
+            OutIntersect.t_min_World = t_min;
+            OutIntersect.intersectBVH = geom.type == MESH;
         }
     }
-
-    if (tmax >= tmin && tmax > 0)
-    {
-        outside = true;
-        if (tmin <= 0)
-        {
-            tmin = tmax;
-            tmin_n = tmax_n;
-            outside = false;
-        }
-        intersectionPoint = multiplyMV(box.transform, glm::vec4(getPointOnRay(q, tmin), 1.0f));
-        normal = glm::normalize(multiplyMV(box.invTranspose, glm::vec4(tmin_n, 0.0f)));
-        return glm::length(r.origin - intersectionPoint);
-    }
-
-    return -1;
 }
 
-__host__ __device__ float sphereIntersectionTest(
-    Geom sphere,
-    Ray r,
-    glm::vec3 &intersectionPoint,
-    glm::vec3 &normal,
-    bool &outside)
+__device__ void IntersectMeshBVH(
+    glm::vec3& debug,
+    int& hit_geom_index,
+    ShadeableIntersection& OutIntersect,
+    Ray& InRayWorld,
+    int geoms_size,
+    Geom* geoms, float t_max
+)
 {
-    float radius = .5;
+    float t = -1.0f;
+    float t_min = t_max;
+    ShadeableIntersection TempIntersect;
 
-    glm::vec3 ro = multiplyMV(sphere.inverseTransform, glm::vec4(r.origin, 1.0f));
-    glm::vec3 rd = glm::normalize(multiplyMV(sphere.inverseTransform, glm::vec4(r.direction, 0.0f)));
-
-    Ray rt;
-    rt.origin = ro;
-    rt.direction = rd;
-
-    float vDotDirection = glm::dot(rt.origin, rt.direction);
-    float radicand = vDotDirection * vDotDirection - (glm::dot(rt.origin, rt.origin) - powf(radius, 2));
-    if (radicand < 0)
+    for (int i = 0; i < geoms_size; i++)
     {
-        return -1;
+        Geom& geom = geoms[i];
+		if (geom.type == MESH && geom.MeshProxy_Device != nullptr)
+        {
+            glm::vec3 boxMin = geom.MeshProxy_Device->boxMin;
+            glm::vec3 boxMax = geom.MeshProxy_Device->boxMax;
+            t = BVHIntersectionTest(debug, geom, InRayWorld, TempIntersect, boxMin, boxMax);
+            if (t > 0.0f && t_min > t)
+            {
+                t_min = t;
+                hit_geom_index = i;
+                OutIntersect = TempIntersect;
+                OutIntersect.t_min_World = t_min;
+                OutIntersect.intersectBVH = geom.type == MESH;
+            }
+        }
     }
+}
 
-    float squareRoot = sqrt(radicand);
-    float firstTerm = -vDotDirection;
-    float t1 = firstTerm + squareRoot;
-    float t2 = firstTerm - squareRoot;
 
-    float t = 0;
-    if (t1 < 0 && t2 < 0)
+__device__ float IntersectMesh(
+    glm::vec3& debug,
+    int& hit_geom_index,
+    ShadeableIntersection& OutIntersect,
+    Ray& InRayWorld,
+    int geoms_size,
+    Geom* geoms, float t_max
+)
+{
+    float t = -1.0f;
+    float t_min = t_max;
+    ShadeableIntersection TempIntersect;
+    // naive parse through global geoms
+    for (int i = 0; i < geoms_size; i++)
     {
-        return -1;
+        Geom& geom = geoms[i];
+        if (geom.type == MESH && geom.MeshProxy_Device != nullptr)
+        {
+#if USE_MESH_GRID_ACCELERATION
+            t = meshIntersectionTest_Optimized(debug, geom, geom.MeshProxy_Device, InRayWorld, TempIntersect);
+#else
+#if DISABLE_MESH_ACCELERATION
+            t = meshIntersectionTest(geom, geom.MeshProxy_Device, InRayWorld, TempIntersect);
+#else
+            glm::vec3 boxMin = geom.MeshProxy_Device->boxMin;
+            glm::vec3 boxMax = geom.MeshProxy_Device->boxMax;
+            float t2 = BVHIntersectionTest(debug, geom, InRayWorld, TempIntersect, boxMin, boxMax);
+            if (t2 > 0.0f && t_min > t2)
+            {
+                t = meshIntersectionTest(geom, geom.MeshProxy_Device, InRayWorld, TempIntersect);
+            }
+#endif
+#endif
+        }
+        // Compute the minimum t from the intersection tests to determine what
+        // scene geometry object was hit first.
+        if (t > 0.0f && t_min > t)
+        {
+            t_min = t;
+            hit_geom_index = i;
+            OutIntersect = TempIntersect;
+        }
     }
-    else if (t1 > 0 && t2 > 0)
-    {
-        t = min(t1, t2);
-        outside = true;
-    }
-    else
-    {
-        t = max(t1, t2);
-        outside = false;
-    }
+    return t_min;
+}
 
-    glm::vec3 objspaceIntersection = getPointOnRay(rt, t);
-
-    intersectionPoint = multiplyMV(sphere.transform, glm::vec4(objspaceIntersection, 1.f));
-    normal = glm::normalize(multiplyMV(sphere.invTranspose, glm::vec4(objspaceIntersection, 0.f)));
-    if (!outside)
+__global__ void PreIntersect(
+    int num_paths,
+    PathSegment* pathSegments,
+    Scene::RenderProxy* scene,
+    ShadeableIntersection* intersections,
+    int* dev_geom_ids, int* dev_pathAlive)
+{
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= num_paths)
     {
-        normal = -normal;
+        return;
     }
+    int path_index = dev_pathAlive[tid];
+    if (path_index < 0)
+    {
+        return;
+    }
+    PathSegment pathSegment = pathSegments[path_index];
+    // If there are no remaining bounces, no need to trace
+    if (pathSegment.remainingBounces <= 0) {
+        intersections[path_index].materialId = -1;
+        dev_geom_ids[path_index] = -1;
+        dev_pathAlive[tid] = -1;
+        return;
+    }
+    int hit_geom_index = -1;
+    ShadeableIntersection Intersect = intersections[path_index];
+    float t_max = Intersect.t_min_World;
+    glm::vec3 debug = glm::vec3(0.f);
+    IntersectGeometry(debug,
+        hit_geom_index, Intersect,
+        pathSegment.ray, scene->geoms_size, scene->geoms_Device);
+    IntersectMeshBVH(debug,
+        hit_geom_index, Intersect,
+        pathSegment.ray, scene->geoms_size, scene->geoms_Device, Intersect.t_min_World);
 
-    return glm::length(r.origin - intersectionPoint);
+    dev_geom_ids[path_index] = hit_geom_index;
+    pathSegments[path_index] = pathSegment;
+    if (hit_geom_index == -1)
+    {
+        Intersect.materialId = -1;
+        dev_pathAlive[tid] = -1;
+    }
+    else if (Intersect.t_min_World < t_max)
+    {
+        // The ray hits something
+        int matId = scene->geoms_Device[hit_geom_index].materialid;
+        Intersect.materialId = matId;
+        Intersect.t_min_World = t_max;
+        pathSegments[path_index] = pathSegment;
+    }
+    intersections[path_index] = Intersect;
+}
+
+__global__ void Intersect(
+    int num_paths,
+    PathSegment* pathSegments,
+    Scene::RenderProxy* scene,
+    ShadeableIntersection* intersections,
+    int* dev_geom_ids, int* dev_pathAlive)
+{
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    if (tid >= num_paths)
+    {
+        return;
+    }
+    int path_index = dev_pathAlive[tid];
+    if (path_index < 0)
+    {
+        return;
+    }
+    PathSegment pathSegment = pathSegments[path_index];
+    // If there are no remaining bounces, no need to trace
+    if (pathSegment.remainingBounces <= 0) {
+        intersections[path_index].materialId = -1;
+        dev_geom_ids[path_index] = -1;
+        dev_pathAlive[tid] = -1;
+        return;
+    }
+    int hit_geom_index = -1;
+    ShadeableIntersection Intersect = intersections[path_index];
+    //if (!Intersect.intersectBVH)
+    //{
+    //    return;
+    //}
+    float t_min2 = Intersect.t_min_World;
+    glm::vec3 debug;
+    IntersectGeometry(debug,
+        hit_geom_index, Intersect,
+        pathSegment.ray, scene->geoms_size, scene->geoms_Device);
+    IntersectMesh(debug,
+        hit_geom_index, Intersect,
+        pathSegment.ray, scene->geoms_size, scene->geoms_Device, Intersect.t_min_World);
+    dev_geom_ids[path_index] = hit_geom_index;
+    if (hit_geom_index == -1)
+    {
+        Intersect.materialId = -1;
+        dev_pathAlive[tid] = -1;
+    }
+    else if (Intersect.t_min_World < t_min2)
+    {
+        // The ray hits something
+        int matId = scene->geoms_Device[hit_geom_index].materialid;
+        Intersect.materialId = matId;
+        Intersect.t_min_World = t_min2;
+    }
+    if (glm::length(debug) > 0.1f)
+    {
+        pathSegment.debug = debug;
+    }
+    pathSegments[path_index] = pathSegment;
+    intersections[path_index] = Intersect;
 }
