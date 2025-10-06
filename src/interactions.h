@@ -15,6 +15,7 @@ __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
     glm::vec3 normal, 
     thrust::default_random_engine& rng);
 
+__device__ glm::vec3 checkerTexture(glm::vec2 uv, float scale = 10.0f);
 /**
  * Scatter a ray with some probabilities according to the material properties.
  * For example, a diffuse surface scatters in a cosine-weighted hemisphere.
@@ -40,9 +41,12 @@ __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
  *
  * You may need to change the parameter list for your purposes!
  */
-__host__ __device__ void scatterRay(
+__device__ void scatterRay(
     PathSegment& pathSegment,
     glm::vec3 intersect,
+    glm::vec2 uv,
     glm::vec3 normal,
-    const Material& m,
-    thrust::default_random_engine& rng);
+    cudaTextureObject_t* texObjs,
+    const Materialz& m,
+    thrust::default_random_engine& rng,
+    const int& proceduralType);
