@@ -104,10 +104,139 @@ __host__ __device__ float sphereIntersectionTest(
 
     intersectionPoint = multiplyMV(sphere.transform, glm::vec4(objspaceIntersection, 1.f));
     normal = glm::normalize(multiplyMV(sphere.invTranspose, glm::vec4(objspaceIntersection, 0.f)));
-    if (!outside)
+    /*if (!outside)
     {
         normal = -normal;
-    }
+    }*/
 
     return glm::length(r.origin - intersectionPoint);
+}
+
+__host__ __device__ float triangleIntersectionTest(
+    Geom geom,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    Triangle* tris,
+    bool bboxEnabled)
+{
+    glm::vec3 ro = multiplyMV(geom.inverseTransform, glm::vec4(r.origin, 1.0f));
+    glm::vec3 rd = glm::normalize(multiplyMV(geom.inverseTransform, glm::vec4(r.direction, 0.0f)));
+
+    Ray rt;
+    rt.origin = ro;
+    rt.direction = rd;
+
+    // check bounding box first 
+    bool isIntersect; 
+
+    if (bboxEnabled) {
+        isIntersect = intersectionBoundingBox(rt.origin, rt.direction, geom.boundsMin, geom.boundsMax);
+    }
+    else {
+        isIntersect = true;
+    }
+
+    if (isIntersect) {
+        float closestT = 1e38f;
+        int closestIdx = -1;
+        glm::vec3 closestBary;
+
+        for (int i = 0; i < geom.triCount; i++) {
+            glm::vec3 bary;
+            float hit = glm::intersectRayTriangle(rt.origin, rt.direction,
+                tris[i + geom.triOffset].v0,
+                tris[i + geom.triOffset].v1,
+                tris[i + geom.triOffset].v2, bary);
+
+            if (hit && bary.z > 0.0f && bary.z < closestT) {
+                closestT = bary.z;
+                closestIdx = i;
+                closestBary = bary;
+            }
+        }
+
+        if (closestIdx != -1) {
+            glm::vec3 objspaceIntersection = getPointOnRay(rt, closestT);
+            intersectionPoint = multiplyMV(geom.transform, glm::vec4(objspaceIntersection, 1.0f));
+            glm::vec3 triNormalObj = tris[closestIdx + geom.triOffset].n;
+            normal = glm::normalize(multiplyMV(geom.invTranspose, glm::vec4(triNormalObj, 0.0f)));
+            return glm::length(rt.origin - intersectionPoint);
+        }
+    }
+
+    return -1;
+}
+
+__host__ __device__
+bool intersectionBoundingBox(
+    glm::vec3 rayOrig,
+    glm::vec3 rayDir,
+    glm::vec3 minB,
+    glm::vec3 maxB)
+{
+    float tmin = -1e38f;
+    float tmax = 1e38f;
+
+    for (int xyz = 0; xyz < 3; ++xyz)
+    {
+        float qdxyz = rayDir[xyz];
+        /*if (glm::abs(qdxyz) > 0.00001f)*/
+        {
+            float t1 = (minB[xyz] - rayOrig[xyz]) / qdxyz;
+            float t2 = (maxB[xyz] - rayOrig[xyz]) / qdxyz;
+            float ta = glm::min(t1, t2);
+            float tb = glm::max(t1, t2);
+            if (ta > 0 && ta > tmin)
+            {
+                tmin = ta;
+            }
+            if (tb < tmax)
+            {
+                tmax = tb;
+            }
+        }
+    }
+
+    if (tmax >= tmin && tmax > 0)
+    {
+        return true;
+    }
+
+    return false;
+}
+
+// returns the node or -1 if no node
+__host__ __device__
+int meshIntersectionTest(
+    Geom geom,
+    Ray r,
+    BVHNode* bvh,
+    int nodeIndx)
+{
+
+    BVHNode node = bvh[nodeIndx];
+
+    glm::vec3 ro = multiplyMV(geom.inverseTransform, glm::vec4(r.origin, 1.0f));
+    glm::vec3 rd = glm::normalize(multiplyMV(geom.inverseTransform, glm::vec4(r.direction, 0.0f)));
+
+    Ray rt;
+    rt.origin = ro;
+    rt.direction = rd;
+
+    if (!intersectionBoundingBox(rt.origin, rt.direction, node.minBounds, node.maxBounds)) {
+    return -1;
+    }
+
+    if (node.isLeaf) {
+        return node.myIndex;
+    }
+
+    int returnLeft = meshIntersectionTest(geom, r, bvh, node.leftChild);
+    if (returnLeft == -1) {
+        return meshIntersectionTest(geom, r, bvh, node.rightChild);
+        }
+    else {
+        return returnLeft;
+    }
 }

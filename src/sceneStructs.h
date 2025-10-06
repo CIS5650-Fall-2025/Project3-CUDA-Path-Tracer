@@ -12,13 +12,23 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    CUSTOM
 };
 
 struct Ray
 {
     glm::vec3 origin;
     glm::vec3 direction;
+};
+
+struct Triangle
+{
+    glm::vec3 v0;
+    glm::vec3 v1;
+    glm::vec3 v2;
+    glm::vec3 n;
+    int materialid;
 };
 
 struct Geom
@@ -31,6 +41,19 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+
+    int vertCount;
+    int vertOffset; 
+
+    int uvCount;
+    int uvOffset; 
+
+    int triCount;
+    int triOffset;
+
+    // for bounding box check
+    glm::vec3 boundsMin;
+    glm::vec3 boundsMax;
 };
 
 struct Material
@@ -45,6 +68,7 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+    float roughness;
 };
 
 struct Camera
@@ -57,6 +81,8 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+    float aperture;
+    float focalDistance;
 };
 
 struct RenderState
@@ -66,6 +92,8 @@ struct RenderState
     int traceDepth;
     std::vector<glm::vec3> image;
     std::string imageName;
+
+	//other render state parameters as needed
 };
 
 struct PathSegment
@@ -84,4 +112,24 @@ struct ShadeableIntersection
   float t;
   glm::vec3 surfaceNormal;
   int materialId;
+};
+
+struct BVHNode {
+    glm::vec3 minBounds;
+    glm::vec3 maxBounds;
+    int leftChild = -1;
+    int rightChild = -1;
+
+    // sort the triangles initially and just store amount & index like in geom
+    int triStart = -1;
+    int triEnd = -1;
+
+    // change to be empty for non-leaves to save memory hmm
+    // std::vector<Triangle> triangles; 
+    bool isLeaf = false; // is this allowed on gpu or explicit 1/0?
+
+    // only use for root!!
+    int numNodes = -1;
+
+    int myIndex = -1;
 };

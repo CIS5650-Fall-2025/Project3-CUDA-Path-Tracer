@@ -27,7 +27,7 @@ __host__ __device__ inline unsigned int utilhash(unsigned int a)
  */
 __host__ __device__ inline glm::vec3 getPointOnRay(Ray r, float t)
 {
-    return r.origin + (t - .0001f) * glm::normalize(r.direction);
+    return r.origin + (t /* - .0001f*/) * glm::normalize(r.direction);
 }
 
 /**
@@ -71,3 +71,25 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
+
+__host__ __device__ float triangleIntersectionTest(
+    Geom geom,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    Triangle* tris,
+    bool bboxEnabled);
+
+__host__ __device__ bool intersectionBoundingBox(
+    glm::vec3 rayOrig,
+    glm::vec3 rayDir,
+    glm::vec3 minB,
+    glm::vec3 maxB);
+
+__host__ __device__
+int meshIntersectionTest(
+    Geom geom,
+    Ray r,
+    BVHNode* bvh,
+    int nodeIndx);
