@@ -418,6 +418,7 @@ __global__ void computeIntersections(
         for (int i = 0; i < geoms_size; i++)
         {
             Geom& geom = geoms[i];
+            glm::vec3 candidateTexColor(0.0f);
 
             if (geom.type == CUBE)
             {
@@ -429,7 +430,7 @@ __global__ void computeIntersections(
             }
             // TODO: add more intersection tests here... triangle? metaball? CSG?
             else {
-                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices, pathSegments[path_index].texColor, dev_textures);
+                t = meshIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside, dev_triangles, bvhNodes, bvhTriIndices, candidateTexColor, dev_textures);
             }
 
             // Compute the minimum t from the intersection tests to determine what
@@ -440,6 +441,7 @@ __global__ void computeIntersections(
                 hit_geom_index = i;
                 intersect_point = tmp_intersect;
                 normal = tmp_normal;
+                pathSegments[path_index].texColor = candidateTexColor;
             }
         }
 
