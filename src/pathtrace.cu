@@ -30,7 +30,7 @@
 
 #define SORTBYMATERIAL 1
 
-#define DOF 0
+#define DOF 1
 
 
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
@@ -73,6 +73,45 @@ __device__ glm::vec3 ACES(glm::vec3 x)
     const float d = 0.59f;
     const float e = 0.14f;
     return glm::clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0f, 1.0f);
+}
+
+__device__ glm::vec3 sampleSkyColor(const glm::vec3& dir)
+{
+    glm::vec3 d = glm::normalize(dir);
+
+    const glm::vec3 groundColor(0.09f, 0.03f, 0.1f);     
+    const glm::vec3 horizonColor(1.0f, 0.65f, 0.25f);      
+    const glm::vec3 midColor(0.75f, 0.3f, 0.6f);          
+    const glm::vec3 zenithColor(0.2f, 0.05f, 0.4f);       
+    const glm::vec3 sunColor(1.0f, 0.75f, 0.4f);           
+    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.15f, 0.85f, 0.4f));
+
+    float t = glm::clamp(d.y * 0.5f + 0.5f, 0.0f, 1.0f);
+
+    glm::vec3 sky;
+    if (t < 0.3f)
+    {
+        float f = t / 0.3f;
+        sky = glm::mix(groundColor, horizonColor, f);
+    }
+    else if (t < 0.7f)
+    {
+        float f = (t - 0.3f) / 0.4f;
+        sky = glm::mix(horizonColor, midColor, f);
+    }
+    else
+    {
+        float f = (t - 0.7f) / 0.3f;
+        sky = glm::mix(midColor, zenithColor, f);
+    }
+
+    float sunAmount = glm::clamp(glm::dot(d, sunDir), 0.0f, 1.0f);
+    float sunCore = powf(sunAmount, 1024.0f);
+    float sunGlow = powf(sunAmount, 32.0f) * 0.7f;
+    sky += sunColor * (sunGlow + sunCore * 8.0f);
+    sky *= (0.6f + 0.4f * t);
+
+    return glm::clamp(sky, 0.0f, 1.0f);
 }
 
 //Kernel that writes the image to the OpenGL PBO directly.
@@ -121,8 +160,8 @@ static Triangle* dev_meshTriangles = NULL;
 static GpuTexture* dev_textures = NULL;
 static BvhNode* dev_bvhNodes = NULL;
 static int* dev_bvhTriIndices = NULL;
-static float lenseRadius = 0.1f;
-static float focalLength = 8.0f;
+static float lenseRadius = 0.05f;
+static float focalLength = 5.0f;
 
 //denoise 
 static oidn::DeviceRef device;
@@ -521,7 +560,12 @@ __global__ void shadeMaterial(
             // This can be useful for post-processing and image compositing.
         }
         else {
-            pathSegments[idx].color = glm::vec3(0.0f);
+            glm::vec3 skyColor = sampleSkyColor(pathSegments[idx].ray.direction);
+            pathSegments[idx].color *= skyColor;
+            if (depth == 1) {
+                dev_normals[pathSegments[idx].pixelIndex] += glm::vec3(0.0f);
+                dev_albedo[pathSegments[idx].pixelIndex] += skyColor;
+            }
             pathSegments[idx].remainingBounces = 0;
         }
     }

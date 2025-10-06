@@ -5,11 +5,7 @@
             "RGB": [ 0.7, 0.8, 1.0 ],
             "EMITTANCE": 4.0
         },
-        "diffuse_ground": {
-            "TYPE": "Diffuse",
-            "RGB": [ 0.02, 0.03, 0.05 ]
-        },
-        "diffuse_wall": {
+        "texture": {
             "TYPE": "Diffuse",
             "RGB": [ 0.02, 0.03, 0.05 ]
         },
@@ -39,18 +35,9 @@
             "ROTAT": [ 35.0, 25.0, 0.0 ],
             "SCALE": [ 15.0, 0.8, 15.0 ]
         },
-
-        {
-            "TYPE": "cube",
-            "MATERIAL": "diffuse_ground",
-            "TRANS": [ 0.0, -2.0, 0.0 ],
-            "ROTAT": [ 0.0, 0.0, 0.0 ],
-            "SCALE": [ 40.0, 0.01, 40.0 ]
-        },
-
         {
             "TYPE": "mesh",
-            "MATERIAL": "diffuse_wall",
+            "MATERIAL": "texture",
             "MESHNAME": "../mesh/bastion.glb",
             "TRANS": [ 0.0, -1.0, 5.0 ],
             "ROTAT": [ -90.0, 0.0, 210.0 ],
@@ -59,7 +46,7 @@
 
         {
             "TYPE": "mesh",
-            "MATERIAL": "diffuse_ground",
+            "MATERIAL": "texture",
             "MESHNAME": "../mesh/forest.glb",
             "TRANS": [ 0.0, -2.0, 0.0 ],
             "ROTAT": [ 0.0, 120.0, 0.0 ],
