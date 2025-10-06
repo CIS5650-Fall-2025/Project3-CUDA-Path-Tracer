@@ -219,10 +219,10 @@ __host__ __device__ void triangleIntersectionTest(
         hitNormal = glm::normalize(alpha * tri.n0 + beta * tri.n1 + gamma * tri.n2);
         
         texColor = glm::vec3(0.0f);
-        if (dev_textures != nullptr)
+        if (dev_textures != nullptr && tri.textureIndex >= 0)
         {
             glm::vec2 uv = alpha * tri.uv0 + beta * tri.uv1 + gamma * tri.uv2;
-            texColor = sampleTexture(dev_textures[0], uv);
+            texColor = sampleTexture(dev_textures[tri.textureIndex], uv);
         }
 
         found = true;

@@ -197,6 +197,7 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename, std::vector<CpuT
     Mesh mesh;
     std::vector<Triangle> triangles;
 
+    size_t textureOffset = meshTextures->size();
     std::vector<CpuTexture> textures = loadGLTFTextures(model);
     meshTextures->insert(meshTextures->end(), textures.begin(), textures.end());
 
@@ -205,6 +206,25 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename, std::vector<CpuT
         // Each mesh can have multiple primitives
         for (const auto& primitive : gltfMesh.primitives) {
             Mesh mesh;
+
+            int baseColorTextureIndex = -1;
+            if (primitive.material >= 0 && primitive.material < static_cast<int>(model.materials.size()))
+            {
+                const tinygltf::Material& material = model.materials[primitive.material];
+                const auto& baseColorTexInfo = material.pbrMetallicRoughness.baseColorTexture;
+                if (baseColorTexInfo.index >= 0 && baseColorTexInfo.index < static_cast<int>(model.textures.size()))
+                {
+                    const tinygltf::Texture& gltfTexture = model.textures[baseColorTexInfo.index];
+                    if (gltfTexture.source >= 0 && gltfTexture.source < static_cast<int>(model.images.size()))
+                    {
+                        baseColorTextureIndex = static_cast<int>(textureOffset + gltfTexture.source);
+                        if (meshTextures && baseColorTextureIndex >= static_cast<int>(meshTextures->size()))
+                        {
+                            baseColorTextureIndex = -1;
+                        }
+                    }
+                }
+            }
 
             // ===== Indices =====
             {
@@ -285,6 +305,7 @@ std::vector<Triangle> loadGLTFMesh(const std::string& filename, std::vector<CpuT
                 tri.uv0 = v0.uv;
                 tri.uv1 = v1.uv;
                 tri.uv2 = v2.uv;
+                tri.textureIndex = baseColorTextureIndex;
 
                 triangles.push_back(tri);
             }

@@ -71,6 +71,8 @@ struct Triangle
     glm::vec2 uv0;
     glm::vec2 uv1;
     glm::vec2 uv2;
+
+    int textureIndex = -1;
 };
 
 
