@@ -164,8 +164,6 @@ __host__ __device__ inline glm::vec3 sampleTexture(const GpuTexture& tex, glm::v
     uv.x = uv.x - floorf(uv.x);
     uv.y = uv.y - floorf(uv.y);
 
-    uv.y = 1.0f - uv.y;
-
     int x = glm::clamp(int(uv.x * tex.width), 0, tex.width - 1);
     int y = glm::clamp(int(uv.y * tex.height), 0, tex.height - 1);
 

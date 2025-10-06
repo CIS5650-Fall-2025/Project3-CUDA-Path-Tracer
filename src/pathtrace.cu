@@ -831,6 +831,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     //denoise
     bool shouldDenoise = (iter % 3) == 0;
     //shouldDenoise = false;
+    
     if (shouldDenoise)
     {
         glm::vec3* colorPtr = (glm::vec3*)colorBuf.getData();
