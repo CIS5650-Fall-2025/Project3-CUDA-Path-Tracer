@@ -159,22 +159,17 @@ __host__ __device__ bool intersectsAABB(
 __host__ __device__ inline glm::vec3 sampleTexture(const GpuTexture& tex, glm::vec2 uv)
 {
     if (!tex.data || tex.width <= 0 || tex.height <= 0)
-        return glm::vec3(1.0f); // fallback color
+        return glm::vec3(0.0f);
 
-    // Wrap UVs to [0, 1)
     uv.x = uv.x - floorf(uv.x);
     uv.y = uv.y - floorf(uv.y);
 
-    // Flip V (optional, depending on your UV convention)
     uv.y = 1.0f - uv.y;
 
-    // Convert to pixel indices
     int x = glm::clamp(int(uv.x * tex.width), 0, tex.width - 1);
     int y = glm::clamp(int(uv.y * tex.height), 0, tex.height - 1);
 
     int idx = (y * tex.width + x) * tex.comp;
-
-    // Fetch texel
     float r = tex.data[idx] / 255.0f;
     float g = (tex.comp > 1) ? tex.data[idx + 1] / 255.0f : r;
     float b = (tex.comp > 2) ? tex.data[idx + 2] / 255.0f : r;
@@ -225,11 +220,12 @@ __host__ __device__ void triangleIntersectionTest(
         hitPoint = P;
         hitNormal = glm::normalize(alpha * tri.n0 + beta * tri.n1 + gamma * tri.n2);
         
-        //glm::vec2 uv = alpha * tri.uv0
-        glm::vec3 c0 = sampleTexture(dev_textures[0], tri.uv0);
-        glm::vec3 c1 = sampleTexture(dev_textures[0], tri.uv1);
-        glm::vec3 c2 = sampleTexture(dev_textures[0], tri.uv2);
-        texColor = alpha * c0 + beta * c1 + gamma * c2;
+        texColor = glm::vec3(0.0f);
+        if (dev_textures != nullptr)
+        {
+            glm::vec2 uv = alpha * tri.uv0 + beta * tri.uv1 + gamma * tri.uv2;
+            texColor = sampleTexture(dev_textures[0], uv);
+        }
 
         found = true;
     }
@@ -247,6 +243,8 @@ __host__ __device__ float meshIntersectionTest(
     glm::vec3& texColor,
     GpuTexture* dev_textures)
 {
+    texColor = glm::vec3(0.0f);
+
     if (dev_triangles == nullptr)
     {
         return -1.f;

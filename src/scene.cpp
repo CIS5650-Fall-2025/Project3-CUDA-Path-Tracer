@@ -168,7 +168,7 @@ std::vector<CpuTexture> loadGLTFTextures(const tinygltf::Model& model)
         tex.width = img.width;
         tex.height = img.height;
         tex.comp = img.component;
-        tex.data = img.image;  // copy raw bytes (PNG/JPG decoded by TinyGLTF)
+        tex.data = img.image;
 
         textures.push_back(std::move(tex));
     }

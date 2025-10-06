@@ -829,20 +829,29 @@ void pathtrace(uchar4* pbo, int frame, int iter)
     finalGather<<<numBlocksPixels, blockSize1d>>>(pixelcount, dev_image, dev_paths);
 
     //denoise
-    glm::vec3* colorPtr = (glm::vec3*)colorBuf.getData();
-    glm::vec3* normalPtr = (glm::vec3*)normalBuf.getData();
-    glm::vec3* albedoPtr = (glm::vec3*)albedoBuf.getData();
+    bool shouldDenoise = (iter % 3) == 0;
+    //shouldDenoise = false;
+    if (shouldDenoise)
+    {
+        glm::vec3* colorPtr = (glm::vec3*)colorBuf.getData();
+        glm::vec3* normalPtr = (glm::vec3*)normalBuf.getData();
+        glm::vec3* albedoPtr = (glm::vec3*)albedoBuf.getData();
 
-    PrepareDenoiseInputs << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_image, dev_albedo, dev_normals, colorPtr, normalPtr, albedoPtr);
+        PrepareDenoiseInputs << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_image, dev_albedo, dev_normals, colorPtr, normalPtr, albedoPtr);
 
-    albedoFilter.execute();
-    normalFilter.execute();
-
-    filter.execute();
-    const char* errorMessage;
-    if (device.getError(errorMessage) != oidn::Error::None)
-        std::cout << "Error: " << errorMessage << std::endl;
-    ApplyDenoiseResults << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_denoised_image, colorPtr);
+        albedoFilter.execute();
+        normalFilter.execute();
+        filter.execute();
+        const char* errorMessage;
+        if (device.getError(errorMessage) != oidn::Error::None)
+            std::cout << "Error: " << errorMessage << std::endl;
+        ApplyDenoiseResults << <numBlocksPixels, blockSize1d >> > (pixelcount, dev_denoised_image, colorPtr);
+    }
+    else
+    {
+        cudaMemcpy(dev_denoised_image, dev_image, pixelcount * sizeof(glm::vec3), cudaMemcpyDeviceToDevice);
+        checkCUDAError("copy image to denoised buffer");
+    }
 
    
     ///////////////////////////////////////////////////////////////////////////
