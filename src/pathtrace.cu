@@ -6,6 +6,11 @@
 #include <thrust/execution_policy.h>
 #include <thrust/random.h>
 #include <thrust/remove.h>
+#include <thrust/device_ptr.h>
+#include <thrust/sort.h>
+#include <thrust/tuple.h>
+#include <thrust/iterator/zip_iterator.h>
+#include <climits>
 
 #include "sceneStructs.h"
 #include "scene.h"
@@ -41,6 +46,13 @@ void checkCUDAErrorFn(const char* msg, const char* file, int line)
     exit(EXIT_FAILURE);
 #endif // ERRORCHECK
 }
+
+// Predicate used for stream compaction to remove terminated paths.
+struct IsTerminated {
+    __host__ __device__ bool operator()(const PathSegment& p) const {
+        return p.remainingBounces <= 0;
+    }
+};
 
 __host__ __device__
 thrust::default_random_engine makeSeededRandomEngine(int iter, int index, int depth)
@@ -80,6 +92,8 @@ static Geom* dev_geoms = NULL;
 static Material* dev_materials = NULL;
 static PathSegment* dev_paths = NULL;
 static ShadeableIntersection* dev_intersections = NULL;
+static int* dev_materialKeys = NULL;
+static Triangle* dev_triangles = NULL;
 // TODO: static variables for device memory, any extra info you need, etc
 // ...
 
@@ -109,7 +123,15 @@ void pathtraceInit(Scene* scene)
     cudaMalloc(&dev_intersections, pixelcount * sizeof(ShadeableIntersection));
     cudaMemset(dev_intersections, 0, pixelcount * sizeof(ShadeableIntersection));
 
-    // TODO: initialize any extra device memeory you need
+    // material sort keys
+    cudaMalloc(&dev_materialKeys, pixelcount * sizeof(int));
+
+    // upload mesh triangles if present
+    if (!scene->triangles.empty())
+    {
+        cudaMalloc(&dev_triangles, scene->triangles.size() * sizeof(Triangle));
+        cudaMemcpy(dev_triangles, scene->triangles.data(), scene->triangles.size() * sizeof(Triangle), cudaMemcpyHostToDevice);
+    }
 
     checkCUDAError("pathtraceInit");
 }
@@ -121,7 +143,8 @@ void pathtraceFree()
     cudaFree(dev_geoms);
     cudaFree(dev_materials);
     cudaFree(dev_intersections);
-    // TODO: clean up any extra device memory you created
+    cudaFree(dev_materialKeys);
+    cudaFree(dev_triangles);
 
     checkCUDAError("pathtraceFree");
 }
@@ -134,7 +157,8 @@ void pathtraceFree()
 * motion blur - jitter rays "in time"
 * lens effect - jitter ray origin positions based on a lens
 */
-__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments)
+__global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, PathSegment* pathSegments,
+    int useDOF, float lensRadius, float focalDist)
 {
     int x = (blockIdx.x * blockDim.x) + threadIdx.x;
     int y = (blockIdx.y * blockDim.y) + threadIdx.y;
@@ -146,11 +170,42 @@ __global__ void generateRayFromCamera(Camera cam, int iter, int traceDepth, Path
         segment.ray.origin = cam.position;
         segment.color = glm::vec3(1.0f, 1.0f, 1.0f);
 
-        // TODO: implement antialiasing by jittering the ray
-        segment.ray.direction = glm::normalize(cam.view
-            - cam.right * cam.pixelLength.x * ((float)x - (float)cam.resolution.x * 0.5f)
-            - cam.up * cam.pixelLength.y * ((float)y - (float)cam.resolution.y * 0.5f)
+        // AA jitter within the pixel
+        thrust::default_random_engine rng = makeSeededRandomEngine(iter, index, 0);
+        thrust::uniform_real_distribution<float> u01(0, 1);
+        float jitterX = u01(rng) - 0.5f;
+        float jitterY = u01(rng) - 0.5f;
+
+        float sx = (float)x + jitterX;
+        float sy = (float)y + jitterY;
+
+        glm::vec3 pinholeDir = glm::normalize(cam.view
+            - cam.right * cam.pixelLength.x * (sx - (float)cam.resolution.x * 0.5f)
+            - cam.up    * cam.pixelLength.y * (sy - (float)cam.resolution.y * 0.5f)
         );
+
+        if (useDOF && lensRadius > 0.0f && focalDist > 0.0f)
+        {
+            // Sample a point on the lens (disk)
+            float r = sqrtf(u01(rng));
+            float theta = TWO_PI * u01(rng);
+            float dx = r * cosf(theta);
+            float dy = r * sinf(theta);
+            glm::vec3 lensOffset = lensRadius * (dx * cam.right + dy * cam.up);
+            glm::vec3 lensPos = cam.position + lensOffset;
+
+            // Compute point where the pinhole ray intersects the focal plane
+            float denom = glm::dot(pinholeDir, cam.view);
+            float tFocus = (denom != 0.0f) ? (focalDist / denom) : focalDist;
+            glm::vec3 pFocus = cam.position + pinholeDir * tFocus;
+
+            segment.ray.origin = lensPos;
+            segment.ray.direction = glm::normalize(pFocus - lensPos);
+        }
+        else
+        {
+            segment.ray.direction = pinholeDir;
+        }
 
         segment.pixelIndex = index;
         segment.remainingBounces = traceDepth;
@@ -167,7 +222,9 @@ __global__ void computeIntersections(
     PathSegment* pathSegments,
     Geom* geoms,
     int geoms_size,
-    ShadeableIntersection* intersections)
+    ShadeableIntersection* intersections,
+    const Triangle* triangles,
+    int useBoundsCulling)
 {
     int path_index = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -198,6 +255,32 @@ __global__ void computeIntersections(
             else if (geom.type == SPHERE)
             {
                 t = sphereIntersectionTest(geom, pathSegment.ray, tmp_intersect, tmp_normal, outside);
+            }
+            else if (geom.type == MESH)
+            {
+                // Optional bounds culling
+                if (!useBoundsCulling || aabbIntersectionTest(geom.bboxMin, geom.bboxMax, pathSegment.ray))
+                {
+                    t = -1.0f;
+                    for (int ti = 0; ti < geom.triCount; ++ti)
+                    {
+                        glm::vec3 tri_isect, tri_norm;
+                        bool tri_outside = true;
+                        float tt = triangleIntersectionTest(triangles[geom.triStart + ti], pathSegment.ray,
+                                                            tri_isect, tri_norm, tri_outside);
+                        if (tt > 0.0f && (t < 0.0f || tt < t))
+                        {
+                            t = tt;
+                            tmp_intersect = tri_isect;
+                            tmp_normal = tri_norm;
+                            outside = tri_outside;
+                        }
+                    }
+                }
+                else
+                {
+                    t = -1.0f;
+                }
             }
             // TODO: add more intersection tests here... triangle? metaball? CSG?
 
@@ -280,6 +363,75 @@ __global__ void shadeFakeMaterial(
     }
 }
 
+__global__ void shadeBSDF(
+    int iter,
+    int depth,
+    int num_paths,
+    ShadeableIntersection* shadeableIntersections,
+    PathSegment* pathSegments,
+    Material* materials,
+    glm::vec3* image,
+    int useRR,
+    int rrStartDepth,
+    float rrProbCap)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= num_paths) return;
+
+    ShadeableIntersection isect = shadeableIntersections[idx];
+    PathSegment& path = pathSegments[idx];
+
+    if (isect.t > 0.0f)
+    {
+        Material m = materials[isect.materialId];
+
+        if (m.emittance > 0.0f)
+        {
+            path.color *= (m.color * m.emittance);
+            image[path.pixelIndex] += path.color;
+            path.color = glm::vec3(0.0f);
+            path.remainingBounces = 0;
+            return;
+        }
+
+        thrust::default_random_engine rng = makeSeededRandomEngine(iter, path.pixelIndex, depth);
+        glm::vec3 hitPoint = getPointOnRay(path.ray, isect.t);
+        scatterRay(path, hitPoint, isect.surfaceNormal, m, rng);
+
+        // Russian roulette termination (unbiased)
+        if (useRR && depth >= rrStartDepth && path.remainingBounces > 0)
+        {
+            // Survival probability based on current throughput
+            float p = fminf(rrProbCap, fmaxf(path.color.x, fmaxf(path.color.y, path.color.z)));
+            p = fmaxf(p, 0.0f);
+
+            thrust::uniform_real_distribution<float> u01(0.f, 1.f);
+            float xi = u01(rng);
+            if (xi > p)
+            {
+                // terminate path
+                path.color = glm::vec3(0.0f);
+                path.remainingBounces = 0;
+            }
+            else if (p > 0.0f)
+            {
+                // keep path and scale throughput to keep estimator unbiased
+                path.color /= p;
+            }
+        }
+
+        if (path.remainingBounces <= 0)
+        {
+            image[path.pixelIndex] += glm::vec3(0.0f);
+        }
+    }
+    else
+    {
+        path.color = glm::vec3(0.0f);
+        path.remainingBounces = 0;
+    }
+}
+
 // Add the current iteration's output to the overall image
 __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iterationPaths)
 {
@@ -290,6 +442,15 @@ __global__ void finalGather(int nPaths, glm::vec3* image, PathSegment* iteration
         PathSegment iterationPath = iterationPaths[index];
         image[iterationPath.pixelIndex] += iterationPath.color;
     }
+}
+
+// Add per-path material keys for sorting
+__global__ void buildMaterialKeys(int n, const ShadeableIntersection* isects, int* keys)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    ShadeableIntersection s = isects[i];
+    keys[i] = (s.t > 0.0f) ? s.materialId : INT_MAX;
 }
 
 /**
@@ -342,7 +503,11 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     // TODO: perform one iteration of path tracing
 
-    generateRayFromCamera<<<blocksPerGrid2d, blockSize2d>>>(cam, iter, traceDepth, dev_paths);
+    generateRayFromCamera<<<blocksPerGrid2d, blockSize2d>>>(
+        cam, iter, traceDepth, dev_paths,
+        (guiData != NULL && guiData->UseDepthOfField) ? 1 : 0,
+        (guiData != NULL) ? guiData->DOFLensRadius : 0.0f,
+        (guiData != NULL) ? guiData->DOFFocalDistance : 1.0f);
     checkCUDAError("generate camera ray");
 
     int depth = 0;
@@ -366,35 +531,62 @@ void pathtrace(uchar4* pbo, int frame, int iter)
             dev_paths,
             dev_geoms,
             hst_scene->geoms.size(),
-            dev_intersections
+            dev_intersections,
+            dev_triangles,
+            (guiData != NULL && guiData->UseMeshBoundsCulling) ? 1 : 0
         );
         checkCUDAError("trace one bounce");
         cudaDeviceSynchronize();
         depth++;
 
-        // TODO:
-        // --- Shading Stage ---
-        // Shade path segments based on intersections and generate new rays by
-        // evaluating the BSDF.
-        // Start off with just a big kernel that handles all the different
-        // materials you have in the scenefile.
-        // TODO: compare between directly shading the path segments and shading
-        // path segments that have been reshuffled to be contiguous in memory.
+        //sort active paths by material to improve coherence
+        bool sortByMaterial = (guiData != NULL && guiData->SortByMaterial);
+        if (sortByMaterial && num_paths > 0)
+        {
+            dim3 kblock(blockSize1d);
+            dim3 kgrid((num_paths + kblock.x - 1) / kblock.x);
+            buildMaterialKeys<<<kgrid, kblock>>>(num_paths, dev_intersections, dev_materialKeys);
+            checkCUDAError("buildMaterialKeys");
 
-        shadeFakeMaterial<<<numblocksPathSegmentTracing, blockSize1d>>>(
+            thrust::device_ptr<int> keys_begin(dev_materialKeys);
+            thrust::device_ptr<ShadeableIntersection> is_begin(dev_intersections);
+            thrust::device_ptr<PathSegment> ps_begin(dev_paths);
+            auto zip_begin = thrust::make_zip_iterator(thrust::make_tuple(is_begin, ps_begin));
+            auto zip_end   = zip_begin + num_paths;
+            thrust::sort_by_key(thrust::device, keys_begin, keys_begin + num_paths, zip_begin);
+            checkCUDAError("sort_by_key material");
+        }
+
+        shadeBSDF<<<numblocksPathSegmentTracing, blockSize1d>>>(
             iter,
+            depth,
             num_paths,
             dev_intersections,
             dev_paths,
-            dev_materials
+            dev_materials,
+            dev_image,
+            (guiData != NULL && guiData->UseRussianRoulette) ? 1 : 0,
+            (guiData != NULL) ? guiData->RRStartDepth : 5,
+            (guiData != NULL) ? guiData->RRProbCap : 0.95f
         );
-        iterationComplete = true; // TODO: should be based off stream compaction results.
+        checkCUDAError("shade BSDF");
+
+        thrust::device_ptr<PathSegment> paths_begin(dev_paths);
+        thrust::device_ptr<PathSegment> new_end = thrust::remove_if(
+            thrust::device, paths_begin, paths_begin + num_paths, IsTerminated());
+        num_paths = static_cast<int>(new_end - paths_begin);
+
+        iterationComplete = (num_paths == 0) || (depth >= traceDepth);
 
         if (guiData != NULL)
         {
             guiData->TracedDepth = depth;
         }
     }
+
+    // We accumulated contributions directly in shadeBSDF when paths hit lights.
+    // Skip final per-path accumulation by zeroing the active count.
+    num_paths = 0;
 
     // Assemble this iteration and apply it to the image
     dim3 numBlocksPixels = (pixelcount + blockSize1d - 1) / blockSize1d;

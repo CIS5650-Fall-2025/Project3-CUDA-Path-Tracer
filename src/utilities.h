@@ -18,8 +18,27 @@
 class GuiDataContainer
 {
 public:
-    GuiDataContainer() : TracedDepth(0) {}
+    GuiDataContainer()
+        : TracedDepth(0)
+        , SortByMaterial(true)
+        , UseMeshBoundsCulling(true)
+        , UseRussianRoulette(true)
+        , RRStartDepth(5)
+        , RRProbCap(0.95f)
+        , UseDepthOfField(false)
+        , DOFLensRadius(0.03f)
+        , DOFFocalDistance(5.0f)
+    {}
     int TracedDepth;
+    bool SortByMaterial;
+    bool UseMeshBoundsCulling;
+    bool UseRussianRoulette;
+    int RRStartDepth;
+    float RRProbCap;
+    // Depth of field (thin-lens)
+    bool UseDepthOfField;
+    float DOFLensRadius;     // aperture radius in world units
+    float DOFFocalDistance;  // focus distance along camera forward
 };
 
 namespace utilityCore
