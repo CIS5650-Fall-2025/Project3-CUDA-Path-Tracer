@@ -1,0 +1,52 @@
+{
+    "Materials": {
+        "light": {
+            "TYPE": "Emitting",
+            "RGB": [1.0, 1.0, 1.0],
+            "EMITTANCE": 5.0
+        },
+        "diffuse_white":
+        {
+            "TYPE":"Diffuse",
+            "RGB":[0.98, 0.98, 0.98]
+        },
+        "polished_gold": {
+            "TYPE": "PBR",
+            "RGB": [1.0, 0.765, 0.336],
+            "ROUGHNESS": 0.05,
+            "METALLIC": 1.0,
+            "TRANSPARENCY": 0.0
+        }
+    },
+    "Camera": {
+        "RES": [1200, 1200],
+        "FOVY": 45.0,
+        "ITERATIONS": 1000,
+        "DEPTH": 8,
+        "FILE": "gltf",
+        "EYE": [0.0, 5.0, 10.5],
+        "LOOKAT": [0.0, 5.0, 0.0],
+        "UP": [0.0, 1.0, 0.0]
+    },
+    "EnvironmentMap":
+    {
+        "FILE":"../envmaps/interior_atelier_soft_daylight.hdr",
+        "INTENSITY":0.6
+    },
+    "Objects": [
+        {
+            "TYPE": "cube",
+            "MATERIAL": "light",
+            "TRANS": [11.71, 10.0, 13.22],
+            "ROTAT": [90.0, 0.0, -45.0],
+            "SCALE": [10.0, 0.1, 10.0]
+        },
+        {
+            "TYPE": "gltf",
+            "FILE": "../gltf/DragonAttenuation.glb",
+            "TRANS": [0.0, 1.0, 0.0],
+            "ROTAT": [0.0, 0.0, 0.0],
+            "SCALE": [2.0, 2.0, 2.0]
+        }
+    ]
+}
