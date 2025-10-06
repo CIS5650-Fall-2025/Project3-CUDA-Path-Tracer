@@ -2,18 +2,15 @@
 
 #include <cuda_runtime.h>
 
-#include "glm/glm.hpp"
+#include <glm/glm.hpp>
+#include <tiny_obj_loader.h>
 
 #include <string>
 #include <vector>
 
 #define BACKGROUND_COLOR (glm::vec3(0.0f))
 
-enum GeomType
-{
-    SPHERE,
-    CUBE
-};
+enum GeomType { SPHERE, CUBE, MESH, TRIANGLE };
 
 struct Ray
 {
@@ -21,13 +18,35 @@ struct Ray
     glm::vec3 direction;
 };
 
+struct AABB {
+    glm::vec3 min, max;
+};
+
+struct Triangle {
+    glm::vec3 vertices[3];
+    glm::vec3 normals[3];
+};
+
+struct Mesh {
+    AABB bounds;
+    std::vector<Triangle> triangles;
+};
+
+struct GpuMesh {
+    AABB bounds;
+    size_t trianglesIndex;
+    size_t triangleCount;
+};
+
 struct Geom
 {
     enum GeomType type;
     int materialid;
+    int meshId;
     glm::vec3 translation;
     glm::vec3 rotation;
     glm::vec3 scale;
+    Triangle triData;
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
@@ -57,6 +76,9 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+
+    float apertureRadius;
+    float focalDistance;
 };
 
 struct RenderState

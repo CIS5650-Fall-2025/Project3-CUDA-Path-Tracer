@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bvh.h"
 #include "sceneStructs.h"
 
 #include <glm/glm.hpp>
@@ -38,6 +39,21 @@ __host__ __device__ inline glm::vec3 multiplyMV(glm::mat4 m, glm::vec4 v)
     return glm::vec3(m * v);
 }
 
+/**
+ * Pick appropriate geometry method!
+ */
+__host__ __device__ float pickGeometryIntersectionTest(Geom geom, Triangle *meshTriangles,
+                                                       GpuMesh *meshes, Ray r,
+                                                       glm::vec3 &intersectionPoint,
+                                                       glm::vec3 &normal, bool &outside);
+
+/**
+ * Test intersection between a ray and a bounded region (AABB).
+ *
+ * @return                   Ray parameter `t` value. -1 if no intersection.
+ */
+__host__ __device__ float AABBRayIntersectionTest(Ray ray, AABB aabb);
+
 // CHECKITOUT
 /**
  * Test intersection between a ray and a transformed cube. Untransformed,
@@ -71,3 +87,20 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
+__host__ __device__ float triangleIntersectionTest(Triangle tri, Ray r,
+                                                   glm::vec3 &intersectionPoint, glm::vec3 &normal,
+                                                   bool &outside);
+
+__host__ __device__ float meshIntersectionTest(const Geom &geom, const Triangle *triangles,
+                                               size_t triangleCount, Ray r,
+                                               glm::vec3 &intersectionPoint, glm::vec3 &normal,
+                                               bool &outside);
+
+__host__ __device__ float BVHGeomIntersectionTest(BVH::FlatNode *nodes, Geom *geoms,
+                                                  Triangle *meshTriangles, GpuMesh *meshes, Ray r,
+                                                  glm::vec3 &intersectionPoint, glm::vec3 &normal,
+                                                  bool &outside, int *hitGeomIndex);
+
+// Bounds generation
+AABB getPickGeomBounds(Geom geom, Mesh *mesh);
