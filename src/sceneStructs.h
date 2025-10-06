@@ -12,7 +12,8 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    TRI
 };
 
 struct Ray
@@ -31,6 +32,7 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+    int triangle_index;
 };
 
 struct Material
@@ -45,6 +47,24 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+
+    int textureID;
+    int normalMapID;
+    bool hasTexture;
+    bool hasNormalMap;
+
+    // ADD PBR PROPERTIES
+    float metallic;
+    float roughness;
+    int metallicRoughnessTextureID;
+    bool hasMetallicRoughnessTexture;
+};
+
+struct Texture {
+    int width;
+    int height;
+    glm::vec3* data;
+
 };
 
 struct Camera
@@ -57,6 +77,8 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+    float lensRadius;
+    float focalDistance;
 };
 
 struct RenderState
@@ -84,4 +106,21 @@ struct ShadeableIntersection
   float t;
   glm::vec3 surfaceNormal;
   int materialId;
+  glm::vec2 uv;
+  int triangleIndex;
+};
+
+
+
+struct BVHNode {
+    // leaf if primCount > 0
+    int firstPrim = 0;
+    int primCount = 0;
+    // children if inner node
+    int leftChild = -1;
+    int rightChild = -1;
+    // world-space AABB
+    glm::vec3 aabbMin = glm::vec3(1e30f);
+    glm::vec3 aabbMax = glm::vec3(-1e30f);
+    bool isLeaf() { return primCount > 0; };
 };
