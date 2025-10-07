@@ -9,7 +9,7 @@ CUDA Path Tracer
 
 ## Showcase
 
-| ![Bastion](/build/Bastion.png) | ![Gems](/build/Gems.png) |
+| ![Bastion](../build/Bastion.png) | ![Gems](/build/Gems.png) |
 |:--:|:--:|
 | *Bastion Scene* | *Gems Scene* |
 
