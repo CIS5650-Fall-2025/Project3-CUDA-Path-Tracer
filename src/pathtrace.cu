@@ -30,7 +30,7 @@
 
 #define SORTBYMATERIAL 1
 
-#define DOF 0
+#define DOF 1
 
 
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
@@ -156,7 +156,7 @@ static GpuTexture* dev_textures = NULL;
 static BvhNode* dev_bvhNodes = NULL;
 static int* dev_bvhTriIndices = NULL;
 static float lenseRadius = 0.05f;
-static float focalLength = 5.0f;
+static float focalLength = 6.0f;
 
 //denoise 
 static oidn::DeviceRef device;
@@ -555,13 +555,13 @@ __global__ void shadeMaterial(
             // This can be useful for post-processing and image compositing.
         }
         else {
-            glm::vec3 skyColor = sampleSkyColor(pathSegments[idx].ray.direction);
-            pathSegments[idx].color *= skyColor;
-            if (depth == 1) {
-                dev_normals[pathSegments[idx].pixelIndex] += glm::vec3(0.0f);
-                dev_albedo[pathSegments[idx].pixelIndex] += skyColor;
-            }
-            //pathSegments[idx].color = glm::vec3(0.0f);
+            //glm::vec3 skyColor = sampleSkyColor(pathSegments[idx].ray.direction);
+            //pathSegments[idx].color *= skyColor;
+            //if (depth == 1) {
+            //    dev_normals[pathSegments[idx].pixelIndex] += glm::vec3(0.0f);
+            //    dev_albedo[pathSegments[idx].pixelIndex] += skyColor;
+            //}
+            pathSegments[idx].color = glm::vec3(0.0f);
             pathSegments[idx].remainingBounces = 0;
         }
     }
@@ -872,7 +872,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     //denoise
     bool shouldDenoise = (iter % 3) == 0;
-    //shouldDenoise = false;
+    shouldDenoise = false;
     
     if (shouldDenoise)
     {
