@@ -30,7 +30,7 @@
 
 #define SORTBYMATERIAL 1
 
-#define DOF 1
+#define DOF 0
 
 
 #define FILENAME (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
@@ -123,18 +123,22 @@ __global__ void sendImageToPBO(uchar4* pbo, glm::ivec2 resolution, int iter, glm
     if (x < resolution.x && y < resolution.y)
     {
         int index = x + (y * resolution.x);
-        glm::vec3 pix = image[index];
+        glm::vec3 color = image[index] / (float)iter;
+        float exposure = 1.5f;    
+        color *= exposure;
+        color = ACES(color);
+        color = glm::pow(color, glm::vec3(1.0f / 2.2f));
 
-        glm::ivec3 color;
-        color.x = glm::clamp((int)(pix.x / iter * 255.0), 0, 255);
-        color.y = glm::clamp((int)(pix.y / iter * 255.0), 0, 255);
-        color.z = glm::clamp((int)(pix.z / iter * 255.0), 0, 255);
+        float saturation = 1.2f;
+        float luma = dot(color, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+        color = glm::mix(glm::vec3(luma), color, saturation);
 
-        // Each thread writes one pixel location in the texture (textel)
-        pbo[index].w = 0;
-        pbo[index].x = color.x;
-        pbo[index].y = color.y;
-        pbo[index].z = color.z;
+        float contrast = 1.1f;
+        color = (color - 0.5f) * contrast + 0.5f;
+
+        color = glm::clamp(color, 0.0f, 1.0f);
+        glm::ivec3 finalColor = glm::ivec3(color * 255.0f);
+        pbo[index] = make_uchar4(finalColor.x, finalColor.y, finalColor.z, 255);
     }
 }
 
@@ -872,7 +876,7 @@ void pathtrace(uchar4* pbo, int frame, int iter)
 
     //denoise
     bool shouldDenoise = (iter % 3) == 0;
-    shouldDenoise = false;
+    //shouldDenoise = false;
     
     if (shouldDenoise)
     {
