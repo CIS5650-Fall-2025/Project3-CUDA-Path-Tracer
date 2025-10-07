@@ -9,7 +9,7 @@ CUDA Path Tracer
 
 ## Showcase
 
-| ![Bastion](Bastion.png) | ![Gems](Gems.png) |
+| ![Bastion](Bastion.png) | ![Gems](gems.png) |
 |:--:|:--:|
 | *Bastion Scene* | *Gems Scene* |
 
@@ -35,7 +35,7 @@ CUDA Path Tracer
 | Without AA | With AA |
 |:--:|:--:|
 | ![Before](BeforeA.png) | ![After](AfterA.png) |
-| *Before Aliasing* | *Stochastic jitter-based supersampling* |
+| *Before Anti-Aliasing* | *Stochastic jitter-based supersampling* |
 
 ---
 
