@@ -1,6 +1,6 @@
 #include "glslUtility.hpp"
 #include "image.h"
-#include "pathtrace.h"
+#include "PathTrace/pathtrace.h"
 #include "scene.h"
 #include "sceneStructs.h"
 #include "utilities.h"
@@ -24,22 +24,40 @@
 #include <sstream>
 #include <string>
 
+#include "PathTrace/intersections.h"
+
 static std::string startTimeString;
+static bool redrawScene = true;
 
-// For camera controls
-static bool leftMousePressed = false;
-static bool rightMousePressed = false;
-static bool middleMousePressed = false;
-static double lastX;
-static double lastY;
+// Camera
+static struct
+{
+    glm::vec3 speed_translations[2]{ glm::vec3(0.1f), glm::vec3(0.5f)};
+    int speedIdx = 1;
+    glm::vec3 speed_translation = speed_translations[1];
+    const float speed_yaw = 1;
+    const float speed_pitch = 1;
 
-static bool camchanged = true;
-static float dtheta = 0, dphi = 0;
-static glm::vec3 cammove;
+    const float pitch_min = -0.95f * pi_over_2;
+    const float pitch_max = 0.95f * pi_over_2;
+} camProp;
 
-float zoom, theta, phi;
-glm::vec3 cameraPosition;
-glm::vec3 ogLookAt; // for recentering the camera
+static glm::vec3 world_x = glm::vec3(1, 0, 0);
+static glm::vec3 world_y = glm::vec3(0, 1, 0);
+static glm::vec3 world_z = glm::vec3(0, 0, 1);
+
+static float yaw = 0.0f;
+static float pitch = 0.0f;
+
+static glm::vec3 defaultCameraPosition;
+
+// Mouse
+bool mouseButtonPressing[10];
+double mouseLastX;
+double mouseLastY;
+
+// keyboard status
+bool keyButtonPressing[97];
 
 Scene* scene;
 GuiDataContainer* guiData;
@@ -288,6 +306,19 @@ void RenderImGui()
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
     ImGui::End();
 
+    ImGui::Begin("Settings");
+    ImGui::Checkbox("Enable Debug", &imguiData->ShowDebugColor);
+    ImGui::Checkbox("Enable BVH", &imguiData->useBVH);
+    ImGui::Checkbox("Enable Mesh Bound", &imguiData->useAABB);
+
+    ImGui::Checkbox("Jitter AA", &imguiData->jitter);
+
+    ImGui::Checkbox("Early Out", &imguiData->earlyOut);
+    ImGui::Checkbox("Sort Material", &imguiData->sortMaterial);
+
+    ImGui::End();
+
+
 
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
@@ -299,6 +330,49 @@ bool MouseOverImGuiWindow()
     return mouseOverImGuiWinow;
 }
 
+void MoveCamera()
+{
+    Camera& cam = renderState->camera;
+
+    glm::vec3 translation{ 0 };
+
+    if (keyButtonPressing[GLFW_KEY_A])
+    {
+        redrawScene = true;
+        translation += -cam.right * camProp.speed_translation.x;
+    }
+    if (keyButtonPressing[GLFW_KEY_D])
+    {
+        redrawScene = true;
+        translation += cam.right * camProp.speed_translation.x;
+    }
+
+    if (keyButtonPressing[GLFW_KEY_E])
+    {
+        redrawScene = true;
+        translation += world_y * camProp.speed_translation.y;
+    }
+    if (keyButtonPressing[GLFW_KEY_Q])
+    {
+        redrawScene = true;
+        translation += -world_y * camProp.speed_translation.y;
+    }
+    if (keyButtonPressing[GLFW_KEY_W])
+    {
+        redrawScene = true;
+        glm::vec3 tD = cam.forward;
+        tD.y = 0;
+        translation += glm::normalize(tD) * camProp.speed_translation.z;
+    }
+    if (keyButtonPressing[GLFW_KEY_S])
+    {
+        redrawScene = true;
+        glm::vec3 tD = -cam.forward;
+        tD.y = 0;
+        translation += glm::normalize(tD) * camProp.speed_translation.z;
+    }
+    cam.position += translation;
+}
 void mainLoop()
 {
     while (!glfwWindowShouldClose(window))
@@ -324,6 +398,8 @@ void mainLoop()
         RenderImGui();
 
         glfwSwapBuffers(window);
+
+        MoveCamera();
     }
 
     ImGui_ImplOpenGL3_Shutdown();
@@ -342,17 +418,57 @@ int main(int argc, char** argv)
 {
     startTimeString = currentTimeString();
 
-    if (argc < 2)
+    startTimeString = currentTimeString();
+
+    if (argc < 3)
     {
-        printf("Usage: %s SCENEFILE.json\n", argv[0]);
+        printf("Usage: %s [-g/-j] SCENEFILE [-ld] DefaultScene \n", argv[0]);
         return 1;
     }
 
-    const char* sceneFile = argv[1];
+    std::string loadMode;
+    const char* sceneFile;
 
+    bool loadDefaultJsonScene = false;
+    std::string defaultJsonSceneFile;
     // Load scene file
-    scene = new Scene(sceneFile);
+    scene = new Scene();
 
+    for (int i = 1; i < argc; i += 1)
+    {
+        std::string op = std::string(argv[i]);
+        if (op == "-g" || op == "-j")
+        {
+            loadMode = argv[i];
+            sceneFile = argv[++i];
+        }
+        else if (op == "-ld")
+        {
+            loadDefaultJsonScene = true;
+            defaultJsonSceneFile = argv[++i];
+        }
+    }
+
+    if (loadDefaultJsonScene)
+    {
+        scene->loadFromJSON(defaultJsonSceneFile);
+    }
+
+    if (loadMode == "-j")
+    {
+        scene->loadFromJSON(sceneFile);
+    }
+    else if (loadMode == "-g")
+    {
+        scene->loadFromGLTF(sceneFile, false);
+
+        Geom& geom = *scene->geoms.rbegin();
+        int meshMatID = geom.materialId;
+        int triangleCount = scene->meshes[geom.meshId].indices.size() / 3;
+        Material& mat = scene->materials[meshMatID];
+        printf("Finished loading glTF scene: {%d} triangles\n", triangleCount);
+        printf("Geom matID: [%d]= {%f, %f, %f}\n\n", meshMatID, mat.color.r, mat.color.g, mat.color.b);
+    }
     //Create Instance for ImGUIData
     guiData = new GuiDataContainer();
 
@@ -362,22 +478,14 @@ int main(int argc, char** argv)
     Camera& cam = renderState->camera;
     width = cam.resolution.x;
     height = cam.resolution.y;
+    defaultCameraPosition = cam.position;
 
-    glm::vec3 view = cam.view;
+    glm::vec3 forward = cam.forward;
     glm::vec3 up = cam.up;
-    glm::vec3 right = glm::cross(view, up);
-    up = glm::cross(right, view);
-
-    cameraPosition = cam.position;
-
-    // compute phi (horizontal) and theta (vertical) relative 3D axis
-    // so, (0 0 1) is forward, (0 1 0) is up
-    glm::vec3 viewXZ = glm::vec3(view.x, 0.0f, view.z);
-    glm::vec3 viewZY = glm::vec3(0.0f, view.y, view.z);
-    phi = glm::acos(glm::dot(glm::normalize(viewXZ), glm::vec3(0, 0, -1)));
-    theta = glm::acos(glm::dot(glm::normalize(viewZY), glm::vec3(0, 1, 0)));
-    ogLookAt = cam.lookAt;
-    zoom = glm::length(cam.position - ogLookAt);
+    glm::vec3 right = glm::cross(forward, up);
+    up = glm::cross(right, forward);
+    cam.up = up;
+    cam.right = right;
 
     // Initialize CUDA and GL components
     init();
@@ -394,6 +502,8 @@ int main(int argc, char** argv)
 
 void saveImage()
 {
+    gatherImageFromDevice();
+
     float samples = iteration;
     // output image file
     Image img(width, height);
@@ -420,25 +530,10 @@ void saveImage()
 
 void runCuda()
 {
-    if (camchanged)
+    if (redrawScene)
     {
         iteration = 0;
-        Camera& cam = renderState->camera;
-        cameraPosition.x = zoom * sin(phi) * sin(theta);
-        cameraPosition.y = zoom * cos(theta);
-        cameraPosition.z = zoom * cos(phi) * sin(theta);
-
-        cam.view = -glm::normalize(cameraPosition);
-        glm::vec3 v = cam.view;
-        glm::vec3 u = glm::vec3(0, 1, 0);//glm::normalize(cam.up);
-        glm::vec3 r = glm::cross(v, u);
-        cam.up = glm::cross(r, v);
-        cam.right = r;
-
-        cam.position = cameraPosition;
-        cameraPosition += cam.lookAt;
-        cam.position = cameraPosition;
-        camchanged = false;
+        redrawScene = false;
     }
 
     // Map OpenGL buffer object for writing from CUDA on a single GPU
@@ -478,6 +573,7 @@ void runCuda()
 
 void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods)
 {
+    Camera& cam = renderState->camera;
     if (action == GLFW_PRESS)
     {
         switch (key)
@@ -486,15 +582,25 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 saveImage();
                 glfwSetWindowShouldClose(window, GL_TRUE);
                 break;
-            case GLFW_KEY_S:
+            case GLFW_KEY_P:
                 saveImage();
                 break;
             case GLFW_KEY_SPACE:
-                camchanged = true;
-                renderState = &scene->state;
-                Camera& cam = renderState->camera;
-                cam.lookAt = ogLookAt;
+                cam.position = defaultCameraPosition;
+                pitch = 0;
+                yaw = 0;
                 break;
+        }
+        if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+        {
+            keyButtonPressing[key] = true;
+        }
+    }
+    else if (action == GLFW_RELEASE)
+    {
+        if (key >= GLFW_KEY_A && key <= GLFW_KEY_Z)
+        {
+            keyButtonPressing[key] = false;
         }
     }
 }
@@ -506,48 +612,48 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
         return;
     }
 
-    leftMousePressed = (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS);
-    rightMousePressed = (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS);
-    middleMousePressed = (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS);
+    mouseButtonPressing[GLFW_MOUSE_BUTTON_LEFT] = (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS);
+    mouseButtonPressing[GLFW_MOUSE_BUTTON_RIGHT] = (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS);
+    mouseButtonPressing[GLFW_MOUSE_BUTTON_MIDDLE] = (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS);
+
+    if (mouseButtonPressing[GLFW_MOUSE_BUTTON_MIDDLE])
+    {
+        camProp.speedIdx = (camProp.speedIdx + 1) % 2;
+        camProp.speed_translation = camProp.speed_translations[camProp.speedIdx];
+    }
 }
 
 void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
 {
-    if (xpos == lastX || ypos == lastY)
+    if (utilityCore::epsilonCheck(xpos, mouseLastX) && utilityCore::epsilonCheck(ypos, mouseLastY))
     {
         return; // otherwise, clicking back into window causes re-start
     }
 
-    if (leftMousePressed)
+    if (mouseButtonPressing[GLFW_MOUSE_BUTTON_RIGHT])
     {
-        // compute new camera parameters
-        phi -= (xpos - lastX) / width;
-        theta -= (ypos - lastY) / height;
-        theta = std::fmax(0.001f, std::fmin(theta, PI));
-        camchanged = true;
-    }
-    else if (rightMousePressed)
-    {
-        zoom += (ypos - lastY) / height;
-        zoom = std::fmax(0.1f, zoom);
-        camchanged = true;
-    }
-    else if (middleMousePressed)
-    {
-        renderState = &scene->state;
+        redrawScene = true;
+
         Camera& cam = renderState->camera;
-        glm::vec3 forward = cam.view;
-        forward.y = 0.0f;
-        forward = glm::normalize(forward);
-        glm::vec3 right = cam.right;
-        right.y = 0.0f;
-        right = glm::normalize(right);
+        float xDiff = static_cast<float>(xpos - mouseLastX) / float(width); // positive is right
+        float yDiff = static_cast<float>(ypos - mouseLastY) / float(height); // positive is down
 
-        cam.lookAt -= (float)(xpos - lastX) * right * 0.01f;
-        cam.lookAt += (float)(ypos - lastY) * forward * 0.01f;
-        camchanged = true;
+        yaw -= xDiff * camProp.speed_yaw;
+        float yaw_world = yaw + pi_over_2;
+
+        pitch -= yDiff * camProp.speed_pitch;
+        pitch = glm::clamp(pitch, camProp.pitch_min, camProp.pitch_max); 
+
+        glm::vec3 forward;
+        forward.x = glm::cos(pitch) * glm::cos(yaw_world);
+        forward.y = glm::sin(pitch);
+        forward.z = -glm::cos(pitch) * glm::sin(yaw_world);
+        
+        cam.forward = glm::normalize(forward);
+        cam.right = glm::normalize(glm::cross(cam.forward, world_y));
+        cam.up = glm::normalize(glm::cross(cam.right, cam.forward));
     }
 
-    lastX = xpos;
-    lastY = ypos;
+    mouseLastX = xpos;
+    mouseLastY = ypos;
 }

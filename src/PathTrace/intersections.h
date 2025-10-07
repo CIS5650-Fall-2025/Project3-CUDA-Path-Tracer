@@ -1,9 +1,9 @@
 #pragma once
 
 #include "sceneStructs.h"
-
 #include <glm/glm.hpp>
 #include <glm/gtx/intersect.hpp>
+#include "bvh.h"
 
 
 /**
@@ -23,11 +23,10 @@ __host__ __device__ inline unsigned int utilhash(unsigned int a)
 // CHECKITOUT
 /**
  * Compute a point at parameter value `t` on ray `r`.
- * Falls slightly short so that it doesn't intersect the object it's hitting.
  */
 __host__ __device__ inline glm::vec3 getPointOnRay(Ray r, float t)
 {
-    return r.origin + (t - .0001f) * glm::normalize(r.direction);
+    return r.origin + t * glm::normalize(r.direction);
 }
 
 /**
@@ -37,6 +36,7 @@ __host__ __device__ inline glm::vec3 multiplyMV(glm::mat4 m, glm::vec4 v)
 {
     return glm::vec3(m * v);
 }
+
 
 // CHECKITOUT
 /**
@@ -48,12 +48,13 @@ __host__ __device__ inline glm::vec3 multiplyMV(glm::mat4 m, glm::vec4 v)
  * @param outside            Output param for whether the ray came from outside.
  * @return                   Ray parameter `t` value. -1 if no intersection.
  */
-__host__ __device__ float boxIntersectionTest(
+__device__ float boxIntersectionTest(
     Geom box,
     Ray r,
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
 
 // CHECKITOUT
 /**
@@ -65,9 +66,66 @@ __host__ __device__ float boxIntersectionTest(
  * @param outside            Output param for whether the ray came from outside.
  * @return                   Ray parameter `t` value. -1 if no intersection.
  */
-__host__ __device__ float sphereIntersectionTest(
+__device__ float sphereIntersectionTest(
     Geom sphere,
     Ray r,
     glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside);
+
+
+/* ------------------------------ Mesh ------------------------------ */
+// Test ray triangle
+__device__ float triangleIntersectionTest(
+    const Geom& geom, Ray r,
+    glm::vec3 va, glm::vec3 vb, glm::vec3 vc,
+    glm::vec3& intersectionPoint, glm::vec3& barycentric);
+
+__device__ float meshIntersectionTest(
+    const Geom& geom,
+    const glm::vec3* positions, int triangleCount,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside);
+
+__device__ bool aabbIntersectionTest(
+    const Geom& mesh,
+    AABB aabb,
+    Ray r);
+
+__device__ float bvhIntersectionTest(
+    const Geom& geom,
+    // bvh
+    const NodeProxy* nodes,
+    const glm::vec3* positions,
+    const int* triangleIndices,
+
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside);
+
+__device__ float leafNodeIntersectionTest(
+    const Geom& geom,
+    const glm::vec3* positions,
+    const int* triangleIndices,
+    int triangleCount,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside);
+
+
+// objspace
+__device__ float triangleIntersectionTest_ObjectSpace(
+    const Geom& geom, Ray rt,
+    glm::vec3 va, glm::vec3 vb, glm::vec3 vc, glm::vec3& barycentric);
+
+
+__device__ float meshIntersectionTest_ObjectSpace(
+    const Geom& geom,
+    const glm::vec3* positions, int triangleCount,
+    Ray r,
     glm::vec3& normal,
     bool& outside);
