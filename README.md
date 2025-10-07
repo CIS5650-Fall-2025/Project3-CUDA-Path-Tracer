@@ -85,7 +85,7 @@ Besides color(beauty) buffer, I also added normal and albedo buffers.
 
 ---
 
-## Reinhartds, ACES and Gamma
+## Reinhardt, ACES and Gamma Correction
 | Without Tone Mapping | With Tone Mapping & Gamma |
 |:--:|:--:|
 | ![Before Correction](WithoutCorrection.png) | ![After Correction](WithCorrection.png) |
