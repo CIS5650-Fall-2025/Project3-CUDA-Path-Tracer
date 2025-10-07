@@ -139,7 +139,7 @@ With BVH enabled, the diamond scene renders at **~0.8 FPS**, compared to **~0.4 
 ### RR
 Russian roulette termination kicks in after the third bounce: I compute a luminance-based continuation probability, randomly terminate dim paths, and renormalize the surviving ray energy to keep the estimator unbiased. This reduces the average path length so later iterations trace fewer rays, especially in dark or highly absorptive materials. The trade-off is increased variance when a path is terminated early, so convergence can be noisier despite the raw performance gain; bright, low-absorption scenes benefit less because most paths survive the roulette step.
 
-### Bugs
+## Bugs
 
 ![Bug1](Pistol.png)
 I assumed that CUDA and GLB used opposite conventions for the **Y component of UV coordinates** when sampling textures.  So texture was off.
@@ -148,5 +148,5 @@ I assumed that CUDA and GLB used opposite conventions for the **Y component of U
 Additionally, I discovered that I wasn’t properly decrementing remainingBounces **at the start of** scatterRay.  
 This caused each path to perform **one extra bounce**, leading to **brighter-than-expected renders** due to excess light accumulation.
 
-### Other
+## Other
 I edited CMakeLists.txt to include Intel Open Image Denoise.
