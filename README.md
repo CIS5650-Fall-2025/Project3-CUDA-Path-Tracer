@@ -135,6 +135,7 @@ To implement this feature: meshes are preprocessed on the CPU into a binary BVH 
 Skipping entire bounding boxes greatly reduces the number of triangle intersection tests for detailed models, so mesh-heavy scenes see large speedups. The traversal introduces extra per-ray logic and stack memory, meaning small meshes or those already culled by top-level bounds may experience a slight overhead compared to direct iteration.
 
 A compile-time macro `USE_BVH` is provided in sceneStruct.h to toggle BVH.  
+
 With BVH enabled, the diamond scene renders at **~0.8 FPS**, compared to **~0.4 FPS** without it — roughly a **2× performance improvement**, primarily due to fewer per-ray triangle intersection tests and better memory coherence during traversal.
 
 ### RR
@@ -143,10 +144,11 @@ Russian roulette termination kicks in after the third bounce: I compute a lumina
 ## Bugs
 
 ![Bug1](Pistol.png)
-I assumed that CUDA and GLB used opposite conventions for the **Y component of UV coordinates** when sampling textures.  So texture was off.
+
+The body of the gun should be white, instead of grey. I assumed that CUDA and GLB used opposite conventions for the **Y component of UV coordinates** when sampling textures.  So texture was off.
 
 ![Bug2](DiffuseTooLight.png)
-Additionally, I discovered that I wasn’t properly decrementing remainingBounces **at the start of** scatterRay.  
+I wasn’t properly decrementing remainingBounces **at the start of** scatterRay.  
 This caused each path to perform **one extra bounce**, leading to **brighter-than-expected renders** due to excess light accumulation.
 
 ## Other
