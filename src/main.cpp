@@ -12,7 +12,7 @@
 #include <GLFW/glfw3.h>
 #include "ImGui/imgui.h"
 #include "ImGui/imgui_impl_glfw.h"
-#include "ImGui/imgui_impl_opengl3.h"
+#include "ImGui/imgui_impl_opengl3.h"   
 
 #include <cuda_runtime.h>
 #include <cuda_gl_interop.h>
@@ -23,6 +23,8 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
+
 
 static std::string startTimeString;
 
@@ -58,12 +60,14 @@ GLFWwindow* window;
 GuiDataContainer* imguiData = NULL;
 ImGuiIO* io = nullptr;
 bool mouseOverImGuiWinow = false;
+constexpr bool kEnableGui = false;
 
 // Forward declarations for window loop and interactivity
 void runCuda();
 void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
 void mousePositionCallback(GLFWwindow* window, double xpos, double ypos);
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+
 
 std::string currentTimeString()
 {
@@ -229,12 +233,15 @@ bool init()
     printf("Opengl Version:%s\n", glGetString(GL_VERSION));
     //Set up ImGui
 
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    io = &ImGui::GetIO(); (void)io;
-    ImGui::StyleColorsLight();
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 120");
+    if (kEnableGui)
+    {
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        io = &ImGui::GetIO(); (void)io;
+        ImGui::StyleColorsLight();
+        ImGui_ImplGlfw_InitForOpenGL(window, true);
+        ImGui_ImplOpenGL3_Init("#version 120");
+    }
 
     // Initialize other stuff
     initVAO();
@@ -258,6 +265,11 @@ void InitImguiData(GuiDataContainer* guiData)
 // LOOK: Un-Comment to check ImGui Usage
 void RenderImGui()
 {
+    if (!kEnableGui || io == nullptr || imguiData == nullptr)
+    {
+        mouseOverImGuiWinow = false;
+        return;
+    }
     mouseOverImGuiWinow = io->WantCaptureMouse;
 
     ImGui_ImplOpenGL3_NewFrame();
@@ -296,7 +308,7 @@ void RenderImGui()
 
 bool MouseOverImGuiWindow()
 {
-    return mouseOverImGuiWinow;
+    return kEnableGui ? mouseOverImGuiWinow : false;
 }
 
 void mainLoop()
@@ -321,14 +333,20 @@ void mainLoop()
         glDrawElements(GL_TRIANGLES, 6,  GL_UNSIGNED_SHORT, 0);
 
         // Render ImGui Stuff
-        RenderImGui();
+        if (kEnableGui)
+        {
+            RenderImGui();
+        }
 
         glfwSwapBuffers(window);
     }
 
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
+    if (kEnableGui)
+    {
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui_ImplGlfw_Shutdown();
+        ImGui::DestroyContext();
+    }
 
     glfwDestroyWindow(window);
     glfwTerminate();

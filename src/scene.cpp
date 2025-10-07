@@ -2,6 +2,9 @@
 
 #include "utilities.h"
 
+#define TINYGLTF_IMPLEMENTATION
+#include "../external/include/tiny_gltf.h"
+
 #include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtx/string_cast.hpp>
 #include "json.hpp"
@@ -10,9 +13,121 @@
 #include <iostream>
 #include <string>
 #include <unordered_map>
+#include <algorithm>
+#include <limits>
 
 using namespace std;
 using json = nlohmann::json;
+
+#if USE_BVH
+    constexpr int BVH_LEAF_TRIANGLE_COUNT = 4;
+
+    glm::vec3 triangleCentroid(const Triangle& tri)
+    {
+        return (tri.v0 + tri.v1 + tri.v2) / 3.0f;
+    }
+
+    void computeBounds(
+        const std::vector<Triangle>& triangles,
+        const std::vector<int>& indices,
+        int start,
+        int end,
+        glm::vec3& outMin,
+        glm::vec3& outMax)
+    {
+        glm::vec3 bmin(std::numeric_limits<float>::max());
+        glm::vec3 bmax(std::numeric_limits<float>::lowest());
+        for (int i = start; i < end; ++i)
+        {
+            const Triangle& tri = triangles[indices[i]];
+            bmin = glm::min(bmin, glm::min(glm::min(tri.v0, tri.v1), tri.v2));
+            bmax = glm::max(bmax, glm::max(glm::max(tri.v0, tri.v1), tri.v2));
+        }
+        outMin = bmin;
+        outMax = bmax;
+    }
+
+    void computeCentroidBounds(
+        const std::vector<Triangle>& triangles,
+        const std::vector<int>& indices,
+        int start,
+        int end,
+        glm::vec3& outMin,
+        glm::vec3& outMax)
+    {
+        glm::vec3 cmin(std::numeric_limits<float>::max());
+        glm::vec3 cmax(std::numeric_limits<float>::lowest());
+        for (int i = start; i < end; ++i)
+        {
+            const glm::vec3 centroid = triangleCentroid(triangles[indices[i]]);
+            cmin = glm::min(cmin, centroid);
+            cmax = glm::max(cmax, centroid);
+        }
+        outMin = cmin;
+        outMax = cmax;
+    }
+
+    int buildMeshBVH(
+        const std::vector<Triangle>& triangles,
+        std::vector<int>& triIndices,
+        int start,
+        int end,
+        std::vector<BvhNode>& outNodes)
+    {
+        BvhNode node;
+        node.left = -1;
+        node.right = -1;
+        node.triStart = start;
+        node.triCount = end - start;
+
+        computeBounds(triangles, triIndices, start, end, node.bboxMin, node.bboxMax);
+
+        int nodeIndex = static_cast<int>(outNodes.size());
+        outNodes.push_back(node);
+
+        if (node.triCount <= BVH_LEAF_TRIANGLE_COUNT)
+        {
+            return nodeIndex;
+        }
+
+        glm::vec3 centroidMin, centroidMax;
+        computeCentroidBounds(triangles, triIndices, start, end, centroidMin, centroidMax);
+        glm::vec3 extent = centroidMax - centroidMin;
+        int axis = 0;
+        if (extent.y > extent.x && extent.y >= extent.z) axis = 1;
+        else if (extent.z > extent.x && extent.z >= extent.y) axis = 2;
+
+        float splitPos = 0.5f * (centroidMin[axis] + centroidMax[axis]);
+
+        int mid = start;
+        for (int i = start; i < end; ++i)
+        {
+            const glm::vec3 centroid = triangleCentroid(triangles[triIndices[i]]);
+            if (centroid[axis] < splitPos)
+            {
+                std::swap(triIndices[i], triIndices[mid]);
+                ++mid;
+            }
+        }
+
+        if (mid == start || mid == end)
+        {
+            mid = start + node.triCount / 2;
+        }
+
+        int leftChild = buildMeshBVH(triangles, triIndices, start, mid, outNodes);
+        int rightChild = buildMeshBVH(triangles, triIndices, mid, end, outNodes);
+
+        outNodes[nodeIndex].left = leftChild;
+        outNodes[nodeIndex].right = rightChild;
+        outNodes[nodeIndex].triStart = -1;
+        outNodes[nodeIndex].triCount = 0;
+
+        return nodeIndex;
+    }
+#endif
+
+
 
 Scene::Scene(string filename)
 {
@@ -29,6 +144,175 @@ Scene::Scene(string filename)
         cout << "Couldn't read from " << filename << endl;
         exit(-1);
     }
+}
+
+std::vector<CpuTexture> loadGLTFTextures(const tinygltf::Model& model)
+{
+    std::vector<CpuTexture> textures;
+    textures.reserve(model.images.size());
+
+    for (size_t i = 0; i < model.images.size(); ++i)
+    {
+        const auto& img = model.images[i];
+        CpuTexture tex;
+
+        if (img.width <= 0 || img.height <= 0 || img.image.empty())
+        {
+            std::cerr << "[Warning] Texture " << i
+                << " skipped (empty or unsupported format, mimeType="
+                << img.mimeType << ")\n";
+            textures.push_back(tex);
+            continue;
+        }
+
+        tex.width = img.width;
+        tex.height = img.height;
+        tex.comp = img.component;
+        tex.data = img.image;
+
+        textures.push_back(std::move(tex));
+    }
+
+    return textures;
+}
+
+
+std::vector<Triangle> loadGLTFMesh(const std::string& filename, std::vector<CpuTexture>* meshTextures) {
+    tinygltf::Model model;
+    tinygltf::TinyGLTF loader;
+    std::string err, warn;
+
+    bool ret;
+    if (filename.rfind(".glb") != std::string::npos) {
+        ret = loader.LoadBinaryFromFile(&model, &err, &warn, filename); // GLB
+    }
+    else {
+        ret = loader.LoadASCIIFromFile(&model, &err, &warn, filename); // glTF
+    }
+
+    if (!warn.empty()) std::cout << "Warn: " << warn << std::endl;
+    if (!err.empty())  std::cerr << "Err: " << err << std::endl;
+    if (!ret) throw std::runtime_error("Failed to load glTF file: " + filename);
+
+    Mesh mesh;
+    std::vector<Triangle> triangles;
+
+    size_t textureOffset = meshTextures->size();
+    std::vector<CpuTexture> textures = loadGLTFTextures(model);
+    meshTextures->insert(meshTextures->end(), textures.begin(), textures.end());
+
+    // === Loop over all meshes ===
+    for (const auto& gltfMesh : model.meshes) {
+        // Each mesh can have multiple primitives
+        for (const auto& primitive : gltfMesh.primitives) {
+            Mesh mesh;
+
+            int baseColorTextureIndex = -1;
+            if (primitive.material >= 0 && primitive.material < static_cast<int>(model.materials.size()))
+            {
+                const tinygltf::Material& material = model.materials[primitive.material];
+                const auto& baseColorTexInfo = material.pbrMetallicRoughness.baseColorTexture;
+                if (baseColorTexInfo.index >= 0 && baseColorTexInfo.index < static_cast<int>(model.textures.size()))
+                {
+                    const tinygltf::Texture& gltfTexture = model.textures[baseColorTexInfo.index];
+                    if (gltfTexture.source >= 0 && gltfTexture.source < static_cast<int>(model.images.size()))
+                    {
+                        baseColorTextureIndex = static_cast<int>(textureOffset + gltfTexture.source);
+                        if (meshTextures && baseColorTextureIndex >= static_cast<int>(meshTextures->size()))
+                        {
+                            baseColorTextureIndex = -1;
+                        }
+                    }
+                }
+            }
+
+            // ===== Indices =====
+            {
+                const tinygltf::Accessor& accessor = model.accessors[primitive.indices];
+                const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+                const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+
+                const void* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+                size_t indexCount = accessor.count;
+
+                if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT) {
+                    const uint16_t* buf = static_cast<const uint16_t*>(dataPtr);
+                    for (size_t i = 0; i < indexCount; i++) {
+                        mesh.indices.push_back(static_cast<uint32_t>(buf[i]));
+                    }
+                }
+                else if (accessor.componentType == TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT) {
+                    const uint32_t* buf = static_cast<const uint32_t*>(dataPtr);
+                    for (size_t i = 0; i < indexCount; i++) {
+                        mesh.indices.push_back(buf[i]);
+                    }
+                }
+            }
+
+            // ===== Attributes =====
+            size_t vertexCount = model.accessors[primitive.attributes.find("POSITION")->second].count;
+            mesh.vertices.resize(vertexCount);
+
+            auto readAttribute = [&](const std::string& name, auto setter) {
+                auto it = primitive.attributes.find(name);
+                if (it == primitive.attributes.end()) return;
+
+                const tinygltf::Accessor& accessor = model.accessors[it->second];
+                const tinygltf::BufferView& view = model.bufferViews[accessor.bufferView];
+                const tinygltf::Buffer& buffer = model.buffers[view.buffer];
+
+                const unsigned char* dataPtr = buffer.data.data() + view.byteOffset + accessor.byteOffset;
+                size_t stride = accessor.ByteStride(view);
+
+                for (size_t i = 0; i < accessor.count; i++) {
+                    const float* v = reinterpret_cast<const float*>(dataPtr + stride * i);
+                    setter(i, v);
+                }
+                };
+
+            // Position
+            readAttribute("POSITION", [&](size_t i, const float* v) {
+                mesh.vertices[i].position = glm::vec3(v[0], v[1], v[2]);
+                });
+
+            // Normal
+            readAttribute("NORMAL", [&](size_t i, const float* v) {
+                mesh.vertices[i].normal = glm::vec3(v[0], v[1], v[2]);
+                });
+
+            // Texture
+            readAttribute("TEXCOORD_0", [&](size_t i, const float* v) { 
+                mesh.vertices[i].uv = glm::vec2(v[0], v[1]); 
+                });
+
+            // Build triangles
+            for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+                uint32_t i0 = mesh.indices[i];
+                uint32_t i1 = mesh.indices[i + 1];
+                uint32_t i2 = mesh.indices[i + 2];
+
+                const Vertex& v0 = mesh.vertices[i0];
+                const Vertex& v1 = mesh.vertices[i1];
+                const Vertex& v2 = mesh.vertices[i2];
+
+                Triangle tri;
+                tri.v0 = v0.position;
+                tri.v1 = v1.position;
+                tri.v2 = v2.position;
+                tri.n0 = v0.normal;
+                tri.n1 = v1.normal;
+                tri.n2 = v2.normal;
+                tri.uv0 = v0.uv;
+                tri.uv1 = v1.uv;
+                tri.uv2 = v2.uv;
+                tri.textureIndex = baseColorTextureIndex;
+
+                triangles.push_back(tri);
+            }
+        }
+    }
+
+    return triangles;
 }
 
 void Scene::loadFromJSON(const std::string& jsonName)
@@ -58,6 +342,20 @@ void Scene::loadFromJSON(const std::string& jsonName)
         {
             const auto& col = p["RGB"];
             newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.specular.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasReflective = 1.f;
+            auto roughIt = p.find("ROUGHNESS");
+            if (roughIt != p.end()) newMaterial.roughness = roughIt->get<float>();
+        }
+        else if (p["TYPE"] == "Refractive") {
+            const auto& col = p["RGB"];
+            newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.specular.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasRefractive = 1.f;
+            auto roughIt = p.find("ROUGHNESS");
+            if (roughIt != p.end()) newMaterial.roughness = roughIt->get<float>();
+            auto IORIt = p.find("IOR");
+            if (IORIt != p.end()) newMaterial.indexOfRefraction = IORIt->get<float>();
         }
         MatNameToID[name] = materials.size();
         materials.emplace_back(newMaterial);
@@ -71,9 +369,52 @@ void Scene::loadFromJSON(const std::string& jsonName)
         {
             newGeom.type = CUBE;
         }
-        else
+        else if (type == "sphere")
         {
             newGeom.type = SPHERE;
+        }
+        else
+        {
+            newGeom.type = MESH;
+            auto It = p.find("MESHNAME");
+            if (It != p.end()) {
+                std::vector<Triangle> tris = loadGLTFMesh(It->get<std::string>(), &meshTextures);
+
+                int triStart = meshTriangles.size();
+                meshTriangles.insert(meshTriangles.end(), tris.begin(), tris.end());
+                int triEnd = meshTriangles.size();
+
+                glm::vec3 boxMin(std::numeric_limits<float>::max());
+                glm::vec3 boxMax(-std::numeric_limits<float>::max());
+                for (const Triangle& tri : tris) {
+                    const glm::vec3 triMin = glm::min(glm::min(tri.v0, tri.v1), tri.v2);
+                    const glm::vec3 triMax = glm::max(glm::max(tri.v0, tri.v1), tri.v2);
+                    boxMin = glm::min(boxMin, triMin);
+                    boxMax = glm::max(boxMax, triMax);
+                }
+
+                newGeom.triStart = triStart;
+                newGeom.triEnd = triEnd;
+                newGeom.bboxMin = boxMin;
+                newGeom.bboxMax = boxMax;
+                newGeom.hasBoundingBox = !tris.empty();
+
+#if USE_BVH
+                if (!tris.empty()) {
+                    int nodeStart = static_cast<int>(bvhNodes.size());
+                    int triIdxStart = static_cast<int>(bvhTriIndices.size());
+                    for (int idx = triStart; idx < triEnd; ++idx) {
+                        bvhTriIndices.push_back(idx);
+                    }
+                    int rootIndex = buildMeshBVH(meshTriangles, bvhTriIndices, triIdxStart, triIdxStart + (triEnd - triStart), bvhNodes);
+                    newGeom.bvhNodeStart = nodeStart;
+                    newGeom.bvhNodeCount = static_cast<int>(bvhNodes.size()) - nodeStart;
+                    newGeom.bvhRoot = rootIndex;
+                    newGeom.bvhTriStart = triIdxStart;
+                    newGeom.bvhTriCount = triEnd - triStart;
+                }
+#endif
+            }
         }
         newGeom.materialid = MatNameToID[p["MATERIAL"]];
         const auto& trans = p["TRANS"];
