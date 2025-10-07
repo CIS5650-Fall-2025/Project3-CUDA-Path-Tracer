@@ -93,6 +93,13 @@ Besides color(beauty) buffer, I also added normal and albedo buffers.
 
 ---
 
+## Mesh and Texture Loading
+Mesh loading: Scenes reference glTF assets in JSON, and the loader uses TinyGLTF to expand each primitive into indexed triangles with positions, normals, and UVs while also recording which base-color texture, if any, is bound to that primitive. Newly imported triangles are appended to the global mesh list, their per-mesh AABBs tracked for top-level culling, and (when enabled) a per-object BVH is built so CUDA traversal can skip empty space efficiently.
+
+Texture loading: glTF images arrive as CPU-side `CpuTexture` blobs that preserve width, height, and component count, get appended to the renderer’s texture atlas, and are uploaded a single time into CUDA arrays during scene initialization. During intersection the code barycentrically interpolates triangle UVs, fetches the texel if a valid index is present, and caches that color on the path segment so the shading stage can override the material albedo with textured data on the very next bounce.
+
+---
+
 ## Performance Analysis
 
 ### Sort by Material
@@ -132,14 +139,9 @@ With BVH enabled, the diamond scene renders at **~0.8 FPS**, compared to **~0.4 
 ### RR
 Russian roulette termination kicks in after the third bounce: I compute a luminance-based continuation probability, randomly terminate dim paths, and renormalize the surviving ray energy to keep the estimator unbiased. This reduces the average path length so later iterations trace fewer rays, especially in dark or highly absorptive materials. The trade-off is increased variance when a path is terminated early, so convergence can be noisier despite the raw performance gain; bright, low-absorption scenes benefit less because most paths survive the roulette step.
 
-## Mesh and Texture Loading
-Mesh loading: Scenes reference glTF assets in JSON, and the loader uses TinyGLTF to expand each primitive into indexed triangles with positions, normals, and UVs while also recording which base-color texture, if any, is bound to that primitive. Newly imported triangles are appended to the global mesh list, their per-mesh AABBs tracked for top-level culling, and (when enabled) a per-object BVH is built so CUDA traversal can skip empty space efficiently.
-
-Texture loading: glTF images arrive as CPU-side `CpuTexture` blobs that preserve width, height, and component count, get appended to the renderer’s texture atlas, and are uploaded a single time into CUDA arrays during scene initialization. During intersection the code barycentrically interpolates triangle UVs, fetches the texel if a valid index is present, and caches that color on the path segment so the shading stage can override the material albedo with textured data on the very next bounce.
-
 ### Bugs
 
-![Bug1](pistol.png)
+![Bug1](Pistol.png)
 I assumed that CUDA and GLB used opposite conventions for the **Y component of UV coordinates** when sampling textures.  So texture was off.
 
 ![Bug2](DiffuseTooLight.png)
