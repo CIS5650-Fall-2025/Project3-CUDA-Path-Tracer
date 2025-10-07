@@ -36,6 +36,7 @@ CUDA Path Tracer
 |:--:|:--:|
 | ![Before](BeforeA.png) | ![After](AfterA.png) |
 | *Before Anti-Aliasing* | *Stochastic jitter-based supersampling* |
+
 For anti-aliasing I jitter the primary ray across the pixel footprint each iteration by sampling a Gaussian offset, storing the weight alongside the path so the final accumulation properly normalizes the stratified samples. 
 
 ---
@@ -45,8 +46,11 @@ For anti-aliasing I jitter the primary ray across the pixel footprint each itera
 |:--:|:--:|
 | ![Specular](Specular.png) | ![Glossy](Glossy.png) |
 | *Ideal mirror reflection* | *Reflection with roughness* |
-Reference: https://raytracing.github.io/books/RayTracingInOneWeekend.html#metal/fuzzyreflection
+
 Perfect mirrors use a precise reflection vector, while glossy materials add a random offset based on roughness to create softer reflections.  
+
+Reference: https://raytracing.github.io/books/RayTracingInOneWeekend.html#metal/fuzzyreflection
+
 ---
 
 ### Refraction
@@ -54,8 +58,11 @@ Perfect mirrors use a precise reflection vector, while glossy materials add a ra
 |:--:|:--:|
 | ![IOR = 1.5](Refractive.png) | ![IOR = 2.417 Total Internal Reflection](TIR.png) |
 | *Dielectric* | *Total Internal Reflection at high IOR* |
-Reference: https://raytracing.github.io/books/RayTracingInOneWeekend.html#metal/fuzzyreflection
+
 Transparent materials evaluate Snell’s law with the per-material index of refraction, pick the appropriate eta ratio depending on whether the ray is entering or exiting, and automatically switch to Schlick-weighted reflection when the Fresnel term dominates or total internal reflection occurs.
+
+Reference: https://raytracing.github.io/books/RayTracingInOneWeekend.html#metal/fuzzyreflection
+
 ---
 
 ### Depth of Field
@@ -63,6 +70,7 @@ Transparent materials evaluate Snell’s law with the per-material index of refr
 |:--:|:--:|
 | ![No DOF](noDOF.png) | ![Focaldist = 5.0](DOF1.png) |
 | *Pin-hole camera projection* | *Simulated lens blur with finite aperture* |
+
 When depth of field is enabled, primary rays spawn from a disk sampled on the virtual lens, focus on either the configured focal distance (static float focalLength) or the camera’s look-at point, and then normalize through that target to emulate a finite-aperture camera rather than a pinhole. The same RNG stream driving anti-aliasing powers the concentric disk sample, so each iteration explores a new combination of pixel and lens offsets.
 
 ---
@@ -72,6 +80,7 @@ When depth of field is enabled, primary rays spawn from a disk sampled on the vi
 |:--:|:--:|
 | ![Before OIDN](beforeDnoise.png) | ![After OIDN](gems.png) |
 | *Raw noisy output before denoising* | *Cleaned result using Intel Open Image Denoise (OIDN)* |
+
 Besides color(beauty) buffer, I also added normal and albedo buffers.
 
 ---
