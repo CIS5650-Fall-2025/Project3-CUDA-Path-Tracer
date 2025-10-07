@@ -96,7 +96,7 @@ Besides color(beauty) buffer, I also added normal and albedo buffers.
 ## Mesh and Texture Loading
 Mesh loading: Scenes reference glTF assets in JSON, and the loader uses TinyGLTF to expand each primitive into indexed triangles with positions, normals, and UVs while also recording which base-color texture, if any, is bound to that primitive. Newly imported triangles are appended to the global mesh list, their per-mesh AABBs tracked for top-level culling, and (when enabled) a per-object BVH is built so CUDA traversal can skip empty space efficiently.
 
-Texture loading: glTF images arrive as CPU-side `CpuTexture` blobs that preserve width, height, and component count, get appended to the renderer’s texture atlas, and are uploaded a single time into CUDA arrays during scene initialization. During intersection the code barycentrically interpolates triangle UVs, fetches the texel if a valid index is present, and caches that color on the path segment so the shading stage can override the material albedo with textured data on the very next bounce.
+Texture loading: glTF images arrive as CPU-side `CpuTexture` blobs that preserve width, height, and component count, and are uploaded a single time into CUDA arrays during scene initialization. During intersection the code barycentrically interpolates triangle UVs, fetches the texel if a valid index is present, and caches that color on the path segment so the shading stage can override the material albedo with textured data on the very next bounce.
 (Only base map is supported)
 
 ---
@@ -120,8 +120,7 @@ This sorting step adds a measurable overhead due to the radix sort at every boun
 | Gem Scene (Multiple Materials) | Yes | **0.10 (10,996.9 ms)** | No | **0.10 (10,854.0 ms)** | Sorting cost offsets divergence reduction |
 
 Although sorting introduces extra work per bounce, its advantage becomes clearer as **material variety increases**.  
-When scenes contain many distinct but **similar BSDF types** (e.g., many glossy or refractive materials with small parameter differences), sorting still groups similar shaders together — improving warp coherence and cache utilization.  
-As the number of materials grows further, **the relative sorting cost stays roughly constant**, but **the shading divergence without sorting worsens**.  
+When scenes contain many distinct but **similar BSDF types** (e.g., many glossy or refractive materials with small parameter differences), sorting still groups similar shaders together — improving warp coherence and cache utilization. As the number of materials grows further, **the relative sorting cost stays roughly constant**, but **the shading divergence without sorting worsens**.  
 Eventually, for very complex scenes with numerous material types, **sorting by material becomes faster overall** than leaving the paths unsorted.
 
 ### Stream Compaction
@@ -130,6 +129,7 @@ After every bounce, I mark rays that are still alive, run an exclusive scan to c
 
 ### BVH
 ![Diamond](diamond.png)
+
 To implement this feature: meshes are preprocessed on the CPU into a binary BVH by recursively splitting triangle index ranges along the largest centroid axis until a small leaf size is reached. The device intersection routine then traverses this BVH using an explicit stack before testing individual triangles, falling back to brute force if a mesh lacks BVH data.
 
 Skipping entire bounding boxes greatly reduces the number of triangle intersection tests for detailed models, so mesh-heavy scenes see large speedups. The traversal introduces extra per-ray logic and stack memory, meaning small meshes or those already culled by top-level bounds may experience a slight overhead compared to direct iteration.
