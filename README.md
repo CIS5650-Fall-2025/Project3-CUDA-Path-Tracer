@@ -9,9 +9,9 @@ CUDA Path Tracer
 
 ## Showcase
 
-| ![Bastion](Bastion.png) | ![Gems](gems.png) |
-|:--:|:--:|
-| *Bastion Scene* | *Gems Scene* |
+![Bastion](Bastion.png) 
+![Gems](gems.png) 
+
 
 ### Gem Material Settings
 - **Blue Diamond:** Total internal reflection  
