@@ -148,6 +148,7 @@ Russian roulette termination kicks in after the third bounce: I compute a lumina
 The body of the gun should be white, instead of grey. I assumed that CUDA and GLB used opposite conventions for the **Y component of UV coordinates** when sampling textures.  So texture was off.
 
 ![Bug2](DiffuseTooLight.png)
+
 I wasn’t properly decrementing remainingBounces **at the start of** scatterRay.  
 This caused each path to perform **one extra bounce**, leading to **brighter-than-expected renders** due to excess light accumulation.
 
