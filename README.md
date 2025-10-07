@@ -9,7 +9,7 @@ CUDA Path Tracer
 
 ## Showcase
 
-| ![Bastion](../build/Bastion.png) | ![Gems](/build/Gems.png) |
+| ![Bastion](Bastion.png) | ![Gems](Gems.png) |
 |:--:|:--:|
 | *Bastion Scene* | *Gems Scene* |
 
@@ -25,7 +25,7 @@ CUDA Path Tracer
 ## Render Features
 
 ### Diffuse Shading
-| ![Diffuse](/build/Diffuse.png) |
+| ![Diffuse](Diffuse.png) |
 |:--:|
 | *Lambertian diffuse reflection using cosine-weighted hemisphere sampling.* |
 
@@ -34,7 +34,7 @@ CUDA Path Tracer
 ### Anti-Aliasing
 | Without AA | With AA |
 |:--:|:--:|
-| ![Before](/build/BeforeA.png) | ![After](/build/AfterA.png) |
+| ![Before](BeforeA.png) | ![After](AfterA.png) |
 | *Before Aliasing* | *Stochastic jitter-based supersampling* |
 
 ---
@@ -42,7 +42,7 @@ CUDA Path Tracer
 ### Reflection
 | Perfect Specular | Glossy Reflection |
 |:--:|:--:|
-| ![Specular](/build/Specular.png) | ![Glossy](/build/Glossy.png) |
+| ![Specular](Specular.png) | ![Glossy](Glossy.png) |
 | *Ideal mirror reflection* | *Reflection with roughness* |
 
 ---
@@ -50,7 +50,7 @@ CUDA Path Tracer
 ### Refraction
 | IOR = 1.5 | IOR = 2.417 (Total Internal Reflection) |
 |:--:|:--:|
-| ![IOR = 1.5](/build/Refractive.png) | ![IOR = 2.417 Total Internal Reflection](/build/TIR.png) |
+| ![IOR = 1.5](Refractive.png) | ![IOR = 2.417 Total Internal Reflection](TIR.png) |
 | *Dielectric* | *Total Internal Reflection at high IOR* |
 
 ---
@@ -58,7 +58,7 @@ CUDA Path Tracer
 ### Depth of Field
 | No DOF | Focal Distance = 5.0 |
 |:--:|:--:|
-| ![No DOF](/build/noDOF.png) | ![Focaldist = 5.0](/build/DOF1.png) |
+| ![No DOF](noDOF.png) | ![Focaldist = 5.0](DOF1.png) |
 | *Pin-hole camera projection* | *Simulated lens blur with finite aperture* |
 
 ## Performance Analysis
