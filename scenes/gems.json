@@ -13,6 +13,18 @@
             "TYPE": "Diffuse",
             "RGB": [ 0.537, 0.812, 0.941 ]
         },
+        "diffuse_backwall1": {
+            "TYPE": "Diffuse",
+            "RGB": [ 0.75, 0.60, 0.85 ]
+        },
+        "diffuse_backwall2": {
+            "TYPE": "Diffuse",
+            "RGB": [ 1.00, 0.71, 0.76 ]
+        },
+        "diffuse_ceiling": {
+            "TYPE": "Diffuse",
+            "RGB": [ 1.00, 0.98, 0.80 ]
+        },
         "diffuse_red": {
             "TYPE": "Diffuse",
             "RGB": [ 1.000, 0.714, 0.757 ]
@@ -23,13 +35,18 @@
         },
         "diamond": {
             "TYPE": "Refractive",
-            "RGB": [ 1.0, 0.96, 0.71 ],
+            "RGB": [ 0.80, 0.92, 0.98 ],
             "ROUGHNESS": 0.0,
             "IOR": 2.417
         },
         "specular": {
             "TYPE": "Specular",
-            "RGB": [ 1.0, 1.0, 1.0 ],
+            "RGB": [ 1.0, 0.6, 0.9 ],
+            "ROUGHNESS": 0.2
+        },
+        "specular2": {
+            "TYPE": "Specular",
+            "RGB": [ 0.40, 0.45, 0.75 ],
             "ROUGHNESS": 0.8
         },
         "perfect_specular": {
@@ -39,14 +56,17 @@
         },
         "glass": {
             "TYPE": "Refractive",
-            "RGB": [ 0.98, 0.98, 0.98 ],
-            "ROUGHNESS": 0.0,
+            "RGB": [ 1.0, 0.97, 0.70 ],
             "IOR": 1.5
         },
         "quartz": {
-            "TYPE": "Refractive",
-            "RGB": [ 1.0, 1.0, 1.0 ],
-            "IOR": 1.54
+            "TYPE": "Diffuse",
+            "RGB": [ 0.0, 0.9, 0.5 ]
+        },
+        "better_specular": {
+            "TYPE": "Specular",
+            "RGB": [ 0.847, 0.749, 0.95 ],
+            "ROUGHNESS": 0.4
         }
 
     },
@@ -77,7 +97,7 @@
         },
         {
             "TYPE": "cube",
-            "MATERIAL": "diffuse_white",
+            "MATERIAL": "diffuse_ceiling",
             "TRANS": [ 0.0, 10.0, 0.0 ],
             "ROTAT": [ 0.0, 0.0, 90.0 ],
             "SCALE": [ 0.01, 20.0, 20.0 ]
@@ -91,23 +111,23 @@
         },
         {
             "TYPE": "cube",
-            "MATERIAL": "diffuse_red",
-            "TRANS": [ -10.0, 5.0, 0.0 ],
+            "MATERIAL": "diffuse_backwall1",
+            "TRANS": [ -7.0, 5.0, 0.0 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
             "SCALE": [ 0.01, 20.0, 20.0 ]
         },
         {
             "TYPE": "cube",
-            "MATERIAL": "diffuse_green",
-            "TRANS": [ 10.0, 5.0, 0.0 ],
+            "MATERIAL": "diffuse_backwall2",
+            "TRANS": [ 7.0, 5.0, 0.0 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
             "SCALE": [ 0.01, 20.0, 20.0 ]
         },
         {
             "TYPE": "mesh",
-            "MATERIAL": "refractive",
+            "MATERIAL": "diamond",
             "MESHNAME": "../mesh/diamond.glb",
-            "TRANS": [ -0.0, 3.0, -3.5 ],
+            "TRANS": [ 0, 3.0, -3.5 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
             "SCALE": [ 1.5, 1.5, 1.5 ]
         },
@@ -115,7 +135,7 @@
             "TYPE": "mesh",
             "MATERIAL": "specular",
             "MESHNAME": "../mesh/heart.glb",
-            "TRANS": [ 2.0, 0.55, -2.0 ],
+            "TRANS": [ 0.0, 0.65, -2.0 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
             "SCALE": [ 0.015, 0.015, 0.015 ]
         },
@@ -124,22 +144,31 @@
             "MATERIAL": "perfect_specular",
             "TRANS": [ 0.0, 1.0, -3.0 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
-            "SCALE": [ 4.0, 2.0, 2.0 ]
+            "SCALE": [ 2.0, 2.0, 2.0 ]
         },
         {
             "TYPE": "sphere",
             "MATERIAL": "glass",
-            "TRANS": [ -3.0, 1.0, -5.0 ],
-            "ROTAT": [ 0.0, 0.0, 0.0 ],
-            "SCALE": [ 4.0, 2.0, 2.0 ]
+            "MESHNAME": "../mesh/gem_pack.glb",
+            "TRANS": [ -2.0, 1.0, -2.5 ],
+            "ROTAT": [ 270.0, 0.0, 0.0 ],
+            "SCALE": [ 1.5, 1.5, 1.5 ]
         },
         {
             "TYPE": "mesh",
             "MATERIAL": "quartz",
             "MESHNAME": "../mesh/quartz.glb",
-            "TRANS": [ 0.0, 1.0, -3.0 ],
+            "TRANS": [ 2.0, 2.5, -3.0 ],
+            "ROTAT": [ 90.0, 4.0, 0.0 ],
+            "SCALE": [ 0.5, 0.5, 0.5 ]
+        },
+        {
+            "TYPE": "mesh",
+            "MATERIAL": "specular2",
+            "MESHNAME": "../mesh/roundGem.glb",
+            "TRANS": [ 4.0, 1.0, -2.0 ],
             "ROTAT": [ 0.0, 0.0, 0.0 ],
-            "SCALE": [ 4.0, 2.0, 2.0 ]
+            "SCALE": [ 0.3, 0.3, 0.3 ]
         }
 
 
