@@ -97,6 +97,7 @@ Besides color(beauty) buffer, I also added normal and albedo buffers.
 Mesh loading: Scenes reference glTF assets in JSON, and the loader uses TinyGLTF to expand each primitive into indexed triangles with positions, normals, and UVs while also recording which base-color texture, if any, is bound to that primitive. Newly imported triangles are appended to the global mesh list, their per-mesh AABBs tracked for top-level culling, and (when enabled) a per-object BVH is built so CUDA traversal can skip empty space efficiently.
 
 Texture loading: glTF images arrive as CPU-side `CpuTexture` blobs that preserve width, height, and component count, get appended to the renderer’s texture atlas, and are uploaded a single time into CUDA arrays during scene initialization. During intersection the code barycentrically interpolates triangle UVs, fetches the texel if a valid index is present, and caches that color on the path segment so the shading stage can override the material albedo with textured data on the very next bounce.
+(Only base map is supported)
 
 ---
 
