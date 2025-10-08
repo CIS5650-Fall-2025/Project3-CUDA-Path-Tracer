@@ -57,6 +57,7 @@ set(headers
     src/scene.h
     src/sceneStructs.h
     src/utilities.h
+    src/gltfLoader.h
 )
 
 set(sources
@@ -69,6 +70,7 @@ set(sources
     src/interactions.cu
     src/scene.cpp
     src/utilities.cpp
+    src/gltfLoader.cpp
 )
 
 set(imgui_headers
@@ -93,10 +95,12 @@ set(imgui_sources
     src/ImGui/imgui_widgets.cpp
 )
 
-list(SORT headers)
-list(SORT sources)
-list(SORT imgui_headers)
-list(SORT imgui_sources)
+set(tiny_gltf
+    src/tiny_gltf/tiny_gltf.h
+    src/tiny_gltf/stb_image.h
+    src/tiny_gltf/stb_image_write.h
+    src/tiny_gltf/json.hpp
+)
 
 source_group("Headers" FILES ${headers})
 source_group("Sources" FILES ${sources})

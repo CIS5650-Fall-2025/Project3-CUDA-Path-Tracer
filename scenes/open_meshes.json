@@ -1,0 +1,109 @@
+{
+    "Scene":
+    {
+        "ENVIRONMENT": "../scenes/hdris/qwantani_noon_puresky_4k.hdr"
+    },
+    "Materials":
+    {
+        "light":
+        {
+            "TYPE": "LIGHT",
+            "ALBEDO":[1.0, 1.0, 1.0],
+            "EMITTANCE": 5.0
+        },
+        "diffuse_white":
+        {
+            "TYPE": "DIFFUSE",
+            "ALBEDO":[0.98, 0.98, 0.98]
+        },
+        "specular_white":
+        {
+            "TYPE": "SPECULAR",
+            "ALBEDO":[0.98, 0.98, 0.98]
+        },
+        "diffuse_red":
+        {
+            "TYPE": "DIFFUSE",
+            "ALBEDO":[0.85, 0.35, 0.35]
+        },
+        "reflective_red":
+        {
+            "TYPE": "SPECULAR",
+            "ALBEDO":[0.85, 0.35, 0.35]
+        },
+        "diffuse_green":
+        {
+            "TYPE": "DIFFUSE",
+            "ALBEDO":[0.35, 0.85, 0.35]
+        },
+        "specular_gold":
+        {
+            "TYPE": "SPECULAR",
+            "ALBEDO":[0.85, 0.75, 0.25]
+        },
+        "amethyst":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.85, 0.35, 0.85],
+            "IOR": 2.00
+        },
+        "emerald":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.35, 0.85, 0.35],
+            "IOR": 1.5
+        }
+    },
+    "Camera":
+    {
+        "RES":[1200,800],
+        "FOVY":30.0,
+        "ITERATIONS":5000,
+        "DEPTH":8,
+        "FILE":"cornell",
+        "EYE":[0.0,5.0,14.0],
+        "LOOKAT":[0.0,5.0,0.0],
+        "UP":[0.0,1.0,0.0]
+    },
+    "Objects":
+    [
+        {
+            "TYPE":"cube",
+            "MATERIAL":"diffuse_white",
+            "TRANS":[0.0,0.0,0.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[100.0,0.01,100.0]
+        },
+        {
+            "TYPE":"mesh",
+            "MATERIAL":"diffuse_white",
+            "FILENAME": "../meshes/DragonAttenuation.glb",
+            "TRANS":[-1.0,0.0,0.0],
+            "ROTAT":[90.0,0.0,-30.0],
+            "SCALE":[0.5,0.5,0.5]
+        },
+        {
+            "MATERIAL":"diffuse_white",
+            "FILENAME": "../meshes/avocado.glb",
+            "TRANS":[8.0,0.0,0.0],
+            "ROTAT":[-20.0,180.0,0.0],
+            "SCALE":[70.0,70.0,70.0]
+        },
+        {
+            "MATERIAL":"diffuse_white",
+            "FILENAME": "../meshes/Duck.glb",
+            "TRANS":[4.0,0.0,0.0],
+            "ROTAT":[0.0,225.0,0.0],
+            "SCALE":[0.02,0.02,0.02]
+        },
+        {
+            "TYPE":"mesh",
+            "MATERIAL":"diffuse_white",
+            "FILENAME": "../meshes/Duck.glb",
+            "TRANS":[-8.0,-0.5,0.0],
+            "ROTAT":[-90.0,0.0,0.0],
+            "SCALE":[1.0,1.0,1.0]
+        }
+        
+    ]
+}

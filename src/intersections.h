@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sceneStructs.h"
+#include "utilities.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtx/intersect.hpp>
@@ -27,7 +28,7 @@ __host__ __device__ inline unsigned int utilhash(unsigned int a)
  */
 __host__ __device__ inline glm::vec3 getPointOnRay(Ray r, float t)
 {
-    return r.origin + (t - .0001f) * glm::normalize(r.direction);
+    return r.origin + t * glm::normalize(r.direction);
 }
 
 /**
@@ -71,3 +72,21 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
+/*__host__ __device__ float meshIntersectionTest(
+    Geom sphere,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside,
+    Triangle* triangles,
+    int numTriangles
+);*/
+
+__host__ __device__ bool bboxIntersectionTestMesh(Geom mesh, Ray r);
+
+__host__ __device__ bool bboxIntersectionTest(Ray r, glm::vec3 bboxMin, glm::vec3 bboxMax);
+
+__device__ float bvhIntersectionTest(BVHNode* bvhNodes, Triangle* triangles, Ray r, int nodeIdx,
+    glm::vec3& intersectionPoint, glm::vec3& normal, glm::vec2& uvCoord, bool outside, int& materialID,
+    MyMaterial* materials, cudaTextureObject_t* textures);

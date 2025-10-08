@@ -1,0 +1,173 @@
+{
+    "Scene":
+    {
+        "ENVIRONMENT": "../scenes/hdris/qwantani_sunset_puresky_4k.hdr"
+    },
+    "Materials":
+    {
+        "light":
+        {
+            "TYPE": "LIGHT",
+            "ALBEDO":[1.0, 1.0, 1.0],
+            "EMITTANCE": 5.0
+        },
+        "diffuse_white":
+        {
+            "TYPE": "DIFFUSE",
+            "ALBEDO":[0.98, 0.98, 0.98]
+        },
+        "diffuse_red":
+        {
+            "TYPE": "DIFFUSE",
+            "ALBEDO":[0.85, 0.35, 0.35]
+        },
+        "reflective_red":
+        {
+            "TYPE": "SPECULAR",
+            "ALBEDO":[0.85, 0.35, 0.35]
+        },
+        "diffuse_green":
+        {
+            "TYPE": "DIFFUSE",
+            "ALBEDO":[0.35, 0.85, 0.35]
+        },
+        "diffuse_cyan":
+        {
+            "TYPE": "DIFFUSE",
+            "ALBEDO":[0.35, 0.85, 0.85]
+        },
+        "diamond":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.98, 0.98, 0.98],
+            "IOR": 2.418
+        },
+        "emerald":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.53, 0.98, 0.53],
+            "IOR": 1.560
+        },
+        "ruby":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.98, 0.53, 0.53],
+            "IOR": 1.757
+        },
+        "sapphire":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.53, 0.53, 0.98],
+            "IOR": 1.757
+        },
+        "gold":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.03, 0.33, 0.93],
+            "IOR": 1.757
+        },
+        "diamond2":
+        {
+            "TYPE": "TRANSMISSIVE",
+            "ALBEDO":[0.35, 0.98, 0.98],
+            "IOR": 2.418
+        }
+    },
+    "Camera":
+    {
+        "RES":[1200,1200],
+        "FOVY":45.0,
+        "ITERATIONS":5000,
+        "DEPTH":8,
+        "FILE":"cornell",
+        "EYE":[0.0,5.0,10.5],
+        "LOOKAT":[0.0,5.0,0.0],
+        "UP":[0.0,1.0,0.0]
+    },
+    "Objects":
+    [
+        {
+            "TYPE":"cube",
+            "MATERIAL":"light",
+            "TRANS":[0.0,10.0,0.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[3.0,0.3,3.0]
+        },
+        {
+            "TYPE":"cube",
+            "MATERIAL":"diffuse_white",
+            "TRANS":[0.0,0.0,0.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[10.0,0.01,10.0]
+        },
+        {
+            "TYPE":"cube",
+            "MATERIAL":"diffuse_white",
+            "TRANS":[0.0,10.0,0.0],
+            "ROTAT":[0.0,0.0,90.0],
+            "SCALE":[0.01,10.0,10.0]
+        },
+        {
+            "TYPE":"cube",
+            "MATERIAL":"diffuse_white",
+            "TRANS":[0.0,5.0,-5.0],
+            "ROTAT":[0.0,90.0,0.0],
+            "SCALE":[0.01,10.0,10.0]
+        },
+        {
+            "TYPE":"cube",
+            "MATERIAL":"diffuse_red",
+            "TRANS":[-5.0,5.0,0.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[0.01,10.0,10.0]
+        },
+        {
+            "TYPE":"cube",
+            "MATERIAL":"diffuse_green",
+            "TRANS":[5.0,5.0,0.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[0.01,10.0,10.0]
+        },
+        {
+            "TYPE":"mesh",
+            "MATERIAL":"diamond",
+            "FILENAME": "../meshes/DragonAttenuation.glb",
+            "TRANS":[0.0,2.0,0.0],
+            "ROTAT":[90.0,0.0,0.0],
+            "SCALE":[0.5,0.5,0.5]
+        },
+        {
+            "TYPE":"mesh",
+            "MATERIAL":"ruby",
+            "FILENAME": "../meshes/gemstone2.glb",
+            "TRANS":[-2.0,5.0,-3.0],
+            "ROTAT":[0.0,0.0,180.0],
+            "SCALE":[0.1,0.1,0.1]
+        },
+        {
+            "TYPE":"mesh",
+            "MATERIAL":"emerald",
+            "FILENAME": "../meshes/avocado.glb",
+            "TRANS":[2.0,3.0,-2.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[70.0,70.0,70.0]
+        },
+        {
+            "TYPE":"mesh",
+            "MATERIAL":"sapphire",
+            "FILENAME": "../meshes/Duck.glb",
+            "TRANS":[3.0,0.0,2.0],
+            "ROTAT":[0.0,225.0,0.0],
+            "SCALE":[0.02,0.02,0.02]
+        },
+        {
+            "TYPE":"mesh",
+            "MATERIAL":"diamond2",
+            "FILENAME": "../meshes/gemstone.glb",
+            "TRANS":[-3.0,-0.5,-2.0],
+            "ROTAT":[-90.0,0.0,0.0],
+            "SCALE":[1.0,1.0,1.0]
+        }
+        
+    ]
+}

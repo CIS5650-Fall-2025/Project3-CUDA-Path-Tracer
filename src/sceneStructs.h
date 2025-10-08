@@ -12,7 +12,16 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    MESH
+};
+
+enum MaterialType
+{
+    DIFFUSE,
+    SPECULAR,
+    TRANSMISSIVE,
+    LIGHT
 };
 
 struct Ray
@@ -31,20 +40,30 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+    
+    // this stuff used for meshes
+    int startIdx;
+    int numTriangles;
+    glm::vec3 bboxMin;
+    glm::vec3 bboxMax;
 };
 
-struct Material
+struct MyMaterial
 {
+    enum MaterialType type;
     glm::vec3 color;
     struct
     {
         float exponent;
         glm::vec3 color;
     } specular;
-    float hasReflective;
-    float hasRefractive;
     float indexOfRefraction;
     float emittance;
+    int colorTextureIdx;
+
+    bool useUV;
+    bool useNormalMap;
+    int normalTextureIdx;
 };
 
 struct Camera
@@ -83,5 +102,45 @@ struct ShadeableIntersection
 {
   float t;
   glm::vec3 surfaceNormal;
+  glm::vec2 surfaceUV;
+  bool useUV;
   int materialId;
+};
+
+struct Vertex {
+    glm::vec3 position;
+    glm::vec3 normal;
+    glm::vec2 UV;
+    glm::vec3 tangent;
+    glm::vec3 bitangent;
+};
+
+struct Triangle {
+    Vertex v0, v1, v2;
+    glm::vec3 centroid;
+    int materialID;
+};
+
+struct BVHNode
+{
+    glm::vec3 aabbMin, aabbMax;
+    int leftChild, rightChild;
+    bool isLeaf;
+    int firstPrim, primCount;
+};
+
+// goofy name because conflicts with gltf texture struct
+struct MyTexture
+{
+    int width;
+    int height;
+    int components;
+    unsigned char* image;
+};
+
+struct HDRI
+{
+    int width;
+    int height;
+    std::vector<glm::vec3> image;
 };
