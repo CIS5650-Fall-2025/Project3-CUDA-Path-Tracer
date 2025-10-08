@@ -12,7 +12,9 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    DISK,
+    TRIANGLE
 };
 
 struct Ray
@@ -25,12 +27,29 @@ struct Geom
 {
     enum GeomType type;
     int materialid;
+
+    glm::vec3 triPos1;
+    glm::vec3 triPos2;
+    glm::vec3 triPos3;
+
     glm::vec3 translation;
     glm::vec3 rotation;
     glm::vec3 scale;
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+};
+
+struct bvhNode {
+    glm::vec3 aabbMin;
+    float _pad1;
+    glm::vec3 aabbMax;
+    float _pad2;
+    int startIdx;
+    int endIdx;
+    int leftChild;
+    int rightChild;
+    int isLeaf;
 };
 
 struct Material
@@ -45,6 +64,11 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+    struct
+    {
+        float iRad;
+        float oRad;
+    } blackHole;
 };
 
 struct Camera
@@ -83,5 +107,14 @@ struct ShadeableIntersection
 {
   float t;
   glm::vec3 surfaceNormal;
+  int geoId;
   int materialId;
+};
+
+struct EnvironmentMap
+{
+    int width;
+    int height;
+    float* image;
+    int channels;
 };

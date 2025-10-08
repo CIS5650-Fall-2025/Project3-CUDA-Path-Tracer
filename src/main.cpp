@@ -64,6 +64,7 @@ void runCuda();
 void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
 void mousePositionCallback(GLFWwindow* window, double xpos, double ypos);
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+void scrollCallback(GLFWwindow* window, double xoffset, double yoffset);
 
 std::string currentTimeString()
 {
@@ -219,6 +220,7 @@ bool init()
     glfwSetKeyCallback(window, keyCallback);
     glfwSetCursorPosCallback(window, mousePositionCallback);
     glfwSetMouseButtonCallback(window, mouseButtonCallback);
+    glfwSetScrollCallback(window, scrollCallback);
 
     // Set up GL context
     glewExperimental = GL_TRUE;
@@ -254,6 +256,10 @@ void InitImguiData(GuiDataContainer* guiData)
     imguiData = guiData;
 }
 
+static std::vector<float> fpsHistory;
+static float fpsAccumulationTime = 0.0f;
+static float averageFPS = 0.0f;
+static const float FPS_SAMPLE_DURATION = 30.0f; // 30 seconds
 
 // LOOK: Un-Comment to check ImGui Usage
 void RenderImGui()
@@ -284,6 +290,29 @@ void RenderImGui()
     //    counter++;
     //ImGui::SameLine();
     //ImGui::Text("counter = %d", counter);
+
+    float currentFPS = ImGui::GetIO().Framerate;
+    float deltaTime = ImGui::GetIO().DeltaTime;
+
+    fpsHistory.push_back(currentFPS);
+    fpsAccumulationTime += deltaTime;
+
+    // Calculate average every 30 seconds
+    if (fpsAccumulationTime >= FPS_SAMPLE_DURATION) {
+        float sum = 0.0f;
+        for (float fps : fpsHistory) {
+            sum += fps;
+        }
+        averageFPS = sum / fpsHistory.size();
+
+        // Print to console
+        printf("30-second Average FPS: %.2f\n", averageFPS);
+
+        // Reset for next sample period
+        fpsHistory.clear();
+        fpsAccumulationTime = 0.0f;
+    }
+
     ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
     ImGui::End();
@@ -349,9 +378,22 @@ int main(int argc, char** argv)
     }
 
     const char* sceneFile = argv[1];
+    const char* enviFile = argv[2];
+    const char* objFile = argv[3];
 
     // Load scene file
     scene = new Scene(sceneFile);
+    scene->loadEnvironmentMap(enviFile);
+
+    // load obj file
+    //scene->loadOBJ(objFile);
+
+    // BUILD BVH BASED ON GEOMS
+    scene->centroids = std::vector<glm::vec3>(scene->geoms.size(), glm::vec3());
+    for (int i = 0; i < scene->geoms.size(); i++) {
+        scene->centroids[i] = scene->geoms[i].translation;
+    }
+    scene->loadBVH();
 
     //Create Instance for ImGUIData
     guiData = new GuiDataContainer();
@@ -550,4 +592,17 @@ void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
 
     lastX = xpos;
     lastY = ypos;
+}
+
+void scrollCallback(GLFWwindow* window, double xoffset, double yoffset)
+{
+    if (MouseOverImGuiWindow())
+    {
+        return; // Don't zoom if mouse is over ImGui
+    }
+
+    // Zoom in/out based on scroll direction
+    zoom -= (float)yoffset * 0.5f; // Adjust 0.1f to change zoom sensitivity
+    zoom = std::fmax(0.1f, zoom);   // Prevent zooming too close
+    camchanged = true;
 }
