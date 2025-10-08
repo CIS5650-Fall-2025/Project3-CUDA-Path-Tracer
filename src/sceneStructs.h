@@ -12,7 +12,8 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    MESH
 };
 
 struct Ray
@@ -31,6 +32,46 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+
+    int numTriangles;
+	int meshStartIdx;
+    int meshEndIdx;
+	int bvhRootIdx;
+    int numNodes;
+	int textureIndex = -1;
+	bool hasTexture;
+	int normalIndex = -1;
+    int hasNormal;
+};
+
+struct Triangle
+{
+	glm::vec3 vertices[3];
+	glm::vec3 normals[3];
+    int materialid;
+    glm::vec3 centroid;
+	glm::vec2 uvs[3];
+	glm::vec3 tangent;
+	glm::vec3 bitangent;
+};
+
+struct Texture
+{
+    int width;
+    int height;
+    glm::vec3 color;
+	unsigned char* data;
+    int channels;
+};
+
+struct BVHNode {
+    glm::vec3 aabbMin;
+    glm::vec3 aabbMax;
+    int leftChild;
+    int rightChild;
+    int firstTriangleIdx;
+    int triangleCount;
+    bool isLeaf() { return triangleCount > 0; }
 };
 
 struct Material
@@ -45,6 +86,11 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+
+    bool isProcedural = false;
+    glm::vec3 checker_color1;
+	glm::vec3 checker_color2;
+    float checker_scale;
 };
 
 struct Camera
@@ -57,6 +103,8 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+    float lensRadius;
+    float focalDistance;
 };
 
 struct RenderState
@@ -84,4 +132,9 @@ struct ShadeableIntersection
   float t;
   glm::vec3 surfaceNormal;
   int materialId;
+  int textureId = -1;
+  glm::vec2 uv;
+  int normalId = -1;
+  glm::vec3 tangent;
+  glm::vec3 bitangent;
 };
