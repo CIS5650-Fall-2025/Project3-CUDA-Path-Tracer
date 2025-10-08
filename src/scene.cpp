@@ -59,21 +59,49 @@ void Scene::loadFromJSON(const std::string& jsonName)
             const auto& col = p["RGB"];
             newMaterial.color = glm::vec3(col[0], col[1], col[2]);
         }
+        else if (p["TYPE"] == "Reflective")
+        {
+            const auto& col = p["RGB"];
+            newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasReflective = 1.f;
+        }
+        else if (p["TYPE"] == "Refractive")
+        {
+            const auto& col = p["RGB"];
+            newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasRefractive = 1.f;
+            newMaterial.indexOfRefraction = p["IOR"];
+        }
         MatNameToID[name] = materials.size();
         materials.emplace_back(newMaterial);
     }
+
+    std::unordered_map<std::string, uint32_t> ModelNameToID;
+    const auto& modelData = data["Models"];
+    for (const auto& item : modelData.items())
+    {
+        const auto& name = item.key();
+        const auto& path = item.value();
+        Mesh newMesh(path);
+        ModelNameToID[name] = meshes.size();
+        newMesh.buildBVH();
+        // newMesh.printBVH(newMesh.bvh);
+        meshes.emplace_back(newMesh);
+    }
+
     const auto& objectsData = data["Objects"];
     for (const auto& p : objectsData)
     {
         const auto& type = p["TYPE"];
         Geom newGeom;
-        if (type == "cube")
-        {
+        if (type == "cube") {
             newGeom.type = CUBE;
         }
-        else
-        {
+        else if (type == "sphere") {
             newGeom.type = SPHERE;
+        } else if (type == "model") {
+            newGeom.type = MODEL;
+            newGeom.modelid = ModelNameToID[p["MODEL"]];
         }
         newGeom.materialid = MatNameToID[p["MATERIAL"]];
         const auto& trans = p["TRANS"];
