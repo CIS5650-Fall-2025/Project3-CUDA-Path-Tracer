@@ -11,8 +11,9 @@
 
 enum GeomType
 {
-    SPHERE,
-    CUBE
+    SPHERE = 0,
+    CUBE = 1,
+    MESH = 2,
 };
 
 struct Ray
@@ -31,6 +32,13 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+
+    int       triOffset = -1;         
+    int       triCount = 0;          
+    glm::vec3 bboxMin = glm::vec3(0.0f); 
+    glm::vec3 bboxMax = glm::vec3(0.0f);
+    int       triBVHRoot = -1;
+
 };
 
 struct Material
@@ -45,6 +53,7 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+    float roughness;
 };
 
 struct Camera
@@ -57,6 +66,10 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+
+    float apertureRadius = 0.0f;   // lens radius; 0 = pinhole (no DoF)
+    float focalDistance = 0.0f;   // focus distance along cam.view; if <=0 we'll fallback
+
 };
 
 struct RenderState
@@ -84,4 +97,5 @@ struct ShadeableIntersection
   float t;
   glm::vec3 surfaceNormal;
   int materialId;
+  glm::vec2 uv = glm::vec2(0.0f); // TODO: for texturing
 };
