@@ -1,9 +1,12 @@
+#include "cuda_timing.h"
+#include "denoise_optix.h"
 #include "glslUtility.hpp"
 #include "image.h"
 #include "pathtrace.h"
 #include "scene.h"
 #include "sceneStructs.h"
 #include "utilities.h"
+#include "settings.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtx/transform.hpp>
@@ -20,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -44,7 +48,7 @@ glm::vec3 ogLookAt; // for recentering the camera
 Scene* scene;
 GuiDataContainer* guiData;
 RenderState* renderState;
-int iteration;
+int beautyIters;
 
 int width;
 int height;
@@ -172,8 +176,6 @@ void cleanupCuda()
 void initCuda()
 {
     cudaGLSetGLDevice(0);
-
-    // Clean up on program exit
     atexit(cleanupCuda);
 }
 
@@ -227,8 +229,8 @@ bool init()
         return false;
     }
     printf("Opengl Version:%s\n", glGetString(GL_VERSION));
+    
     //Set up ImGui
-
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     io = &ImGui::GetIO(); (void)io;
@@ -239,7 +241,7 @@ bool init()
     // Initialize other stuff
     initVAO();
     initTextures();
-    initCuda();
+    //initCuda();
     initPBO();
     GLuint passthroughProgram = initShader();
 
@@ -272,11 +274,34 @@ void RenderImGui()
 
     ImGui::Begin("Path Tracer Analytics");                  // Create a window called "Hello, world!" and append into it.
     
-    // LOOK: Un-Comment to check the output window and usage
-    //ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
-    //ImGui::Checkbox("Demo Window", &show_demo_window);      // Edit bools storing our window open/close state
-    //ImGui::Checkbox("Another Window", &show_another_window);
+    if (ImGui::CollapsingHeader("Optimization Features", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        ImGui::Checkbox("Stream Compaction", &g_settings.enableStreamCompaction);
+        ImGui::Checkbox("Material Sorting", &g_settings.enableMaterialSorting);
+    }
 
+    ImGui::Separator();
+    if (ImGui::CollapsingHeader("Camera Settings", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        Camera& cam = renderState->camera;
+        bool changed = false;
+
+        changed |= ImGui::SliderFloat("Focal Distance", &cam.focusDist, 0.0f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+
+        float aperture = cam.lensRadius * 2.0f;
+        if (ImGui::SliderFloat("Aperture Size", &aperture, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp))
+        {
+            cam.lensRadius = 0.5f * aperture;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            camchanged = true;
+            // If you recompute derived fields when camera params change:
+            cam.UpdateDerived(cam.fov.y);
+        }
+    }
     //ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
     //ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
 
@@ -284,8 +309,8 @@ void RenderImGui()
     //    counter++;
     //ImGui::SameLine();
     //ImGui::Text("counter = %d", counter);
-    ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
-    ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+    ImGui::Text("Traced Depth: %d", imguiData->TracedDepth);
+    ImGui::Text("Application average: %.3f ms/ frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
     ImGui::End();
 
 
@@ -304,10 +329,9 @@ void mainLoop()
     while (!glfwWindowShouldClose(window))
     {
         glfwPollEvents();
-
         runCuda();
 
-        std::string title = "CIS565 Path Tracer | " + utilityCore::convertIntToString(iteration) + " Iterations";
+        std::string title = "CIS565 Path Tracer | " + UtilityCore::convertIntToString(beautyIters) + " Iterations";
         glfwSetWindowTitle(window, title.c_str());
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
         glBindTexture(GL_TEXTURE_2D, displayImage);
@@ -357,7 +381,7 @@ int main(int argc, char** argv)
     guiData = new GuiDataContainer();
 
     // Set up camera stuff from loaded path tracer settings
-    iteration = 0;
+    beautyIters = 0;
     renderState = &scene->state;
     Camera& cam = renderState->camera;
     width = cam.resolution.x;
@@ -381,7 +405,7 @@ int main(int argc, char** argv)
 
     // Initialize CUDA and GL components
     init();
-
+    
     // Initialize ImGui Data
     InitImguiData(guiData);
     InitDataContainer(guiData);
@@ -392,37 +416,104 @@ int main(int argc, char** argv)
     return 0;
 }
 
-void saveImage()
-{
-    float samples = iteration;
-    // output image file
-    Image img(width, height);
+static inline float linear_to_srgb(float x) {
+    x = fmaxf(x, 0.0f);
+    return (x <= 0.0031308f) ? (12.92f * x) : (1.055f * powf(x, 1.0f / 2.4f) - 0.055f);
+}
 
-    for (int x = 0; x < width; x++)
-    {
-        for (int y = 0; y < height; y++)
-        {
-            int index = x + (y * width);
-            glm::vec3 pix = renderState->image[index];
-            img.setPixel(width - 1 - x, y, glm::vec3(pix) / samples);
-        }
+static inline glm::vec3 aces(glm::vec3 x) {
+    const glm::vec3 a = glm::vec3(2.51f);
+    const glm::vec3 b = glm::vec3(0.03f);
+    const glm::vec3 c = glm::vec3(2.43f);
+    const glm::vec3 d = glm::vec3(0.59f);
+    const glm::vec3 e = glm::vec3(0.14f);
+    return glm::clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0f, 1.0f);
+}
+
+static inline glm::vec3 reinhard(glm::vec3 c, float exposure = 1.0f) {
+    c *= exposure; 
+    c = c / (glm::vec3(1.0f) + c);
+    return glm::clamp(c, 0.0f, 1.0f);
+}
+
+static inline glm::vec3 to_display(glm::vec3 c) {
+    c = aces(c);
+    return glm::vec3(linear_to_srgb(c.r), linear_to_srgb(c.g), linear_to_srgb(c.b));
+    //return c; 
+}
+
+
+void inline FillImage(Image& img, int width, int height, const std::vector<glm::vec3>& src)
+{
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            img.setPixel(width - 1 - x, y, src[x + y * width]); // flip x for png coords
+};
+
+void saveImages()
+{
+    const int w = width, h = height;
+    const float samples = static_cast<float>(beautyIters);
+    const std::string base = renderState->imageName + "." + startTimeString + "." + std::to_string(samples) + "samp";
+
+    std::vector<glm::vec3> beautyAvg(renderState->beauty.size());
+    std::vector<glm::vec3> normalAvg(renderState->normal.size());
+    std::vector<glm::vec3> albedoAvg(renderState->albedo.size());
+    std::vector<glm::vec3> roughnessAvg(renderState->roughness.size()); 
+    std::vector<glm::vec3> metallicAvg(renderState->metallic.size());
+    for (int i = 0; i < w * h; ++i) {
+        beautyAvg[i] = renderState->beauty[i] / samples;
+        normalAvg[i] = renderState->normal[i] / static_cast<float>(renderState->aovIters);
+        albedoAvg[i] = renderState->albedo[i] / static_cast<float>(renderState->aovIters);
+        roughnessAvg[i] = renderState->roughness[i] / static_cast<float>(renderState->aovIters);
+        metallicAvg[i] = renderState->metallic[i] / static_cast<float>(renderState->aovIters);
     }
 
-    std::string filename = renderState->imageName;
-    std::ostringstream ss;
-    ss << filename << "." << startTimeString << "." << samples << "samp";
-    filename = ss.str();
+    std::vector<glm::vec3> beautyDisp(w * h);
 
-    // CHECKITOUT
-    img.savePNG(filename);
-    //img.saveHDR(filename);  // Save a Radiance HDR file
+    for (int i = 0; i < w * h; ++i) {
+        beautyDisp[i] = to_display(beautyAvg[i]);
+    }
+
+    std::vector<glm::vec3> beautyDenoisedDisp(w * h);
+    float denoiseBlend = 0.1f; 
+    OptixDenoiseVectors(w, h, beautyDisp, beautyDenoisedDisp, &normalAvg, &albedoAvg);
+
+    
+    Image imgBeauty(w, h);
+    Image imgNormal(w, h);
+    Image imgAlbedo(w, h); 
+    Image imgRoughness(w, h); 
+    Image imgMetallic(w, h);
+    Image imgBeautyDenoised(w, h);
+
+    FillImage(imgBeauty, w, h, beautyDisp);
+    FillImage(imgNormal, w, h, normalAvg);
+    FillImage(imgAlbedo, w, h, albedoAvg); 
+    FillImage(imgRoughness, w, h, roughnessAvg);
+    FillImage(imgMetallic, w, h, metallicAvg);
+    FillImage(imgBeautyDenoised, w, h, beautyDenoisedDisp);
+
+    namespace fs = std::filesystem;
+
+    // renders/base/beauty.png etc.
+    const fs::path outDir = fs::path("renders") / base;
+    fs::create_directories(outDir);
+
+    imgBeauty.savePNG((outDir / "beauty.png").string());
+    imgNormal.savePNG((outDir / "normal.png").string());
+    imgAlbedo.savePNG((outDir / "albedo.png").string()); 
+    imgRoughness.savePNG((outDir / "roughness.png").string());
+    imgMetallic.savePNG((outDir / "metallic.png").string());
+    imgBeautyDenoised.savePNG((outDir / "beauty_denoised.png").string());
 }
 
 void runCuda()
 {
+    cuda_timing_reset();
     if (camchanged)
     {
-        iteration = 0;
+        beautyIters = 0;
         Camera& cam = renderState->camera;
         cameraPosition.x = zoom * sin(phi) * sin(theta);
         cameraPosition.y = zoom * cos(theta);
@@ -436,40 +527,51 @@ void runCuda()
         cam.right = r;
 
         cam.position = cameraPosition;
-        cameraPosition += cam.lookAt;
+        cameraPosition += cam.lookAt;   
         cam.position = cameraPosition;
+        cam.UpdateDerived(cam.fov.y);
         camchanged = false;
     }
 
     // Map OpenGL buffer object for writing from CUDA on a single GPU
     // No data is moved (Win & Linux). When mapped to CUDA, OpenGL should not use this buffer
 
-    if (iteration == 0)
+    if (beautyIters == 0)
     {
         pathtraceFree();
         pathtraceInit(scene);
     }
 
-    if (iteration < renderState->iterations)
+    if (beautyIters < renderState->beautyIters)
     {
+
         uchar4* pbo_dptr = NULL;
-        iteration++;
-        cudaGLMapBufferObject((void**)&pbo_dptr, pbo);
+        beautyIters++;
+        TIME_CUDA("gl_map_buffer_object", 
+            cudaGLMapBufferObject((void**)&pbo_dptr, pbo));
 
         // execute the kernel
+        
         int frame = 0;
-        pathtrace(pbo_dptr, frame, iteration);
+        pathtrace(pbo_dptr, frame, beautyIters);
 
         // unmap buffer object
-        cudaGLUnmapBufferObject(pbo);
+        TIME_CUDA("gl_map_buffer_object",
+            cudaGLUnmapBufferObject(pbo));
     }
     else
     {
-        saveImage();
+        normalPass(renderState->aovIters);
+        albedoPass(renderState->aovIters);
+        roughnessPass(renderState->aovIters); 
+        metallicPass(renderState->aovIters); 
+        saveImages();
         pathtraceFree();
         cudaDeviceReset();
         exit(EXIT_SUCCESS);
     }
+    cuda_timing_dump_totals_and_reset();
+
 }
 
 //-------------------------------
@@ -483,11 +585,11 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
         switch (key)
         {
             case GLFW_KEY_ESCAPE:
-                saveImage();
+                saveImages();
                 glfwSetWindowShouldClose(window, GL_TRUE);
                 break;
             case GLFW_KEY_S:
-                saveImage();
+                saveImages();
                 break;
             case GLFW_KEY_SPACE:
                 camchanged = true;
@@ -537,7 +639,7 @@ void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
         renderState = &scene->state;
         Camera& cam = renderState->camera;
         glm::vec3 forward = cam.view;
-        forward.y = 0.0f;
+        //forward.y = 0.0f;
         forward = glm::normalize(forward);
         glm::vec3 right = cam.right;
         right.y = 0.0f;

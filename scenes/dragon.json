@@ -1,0 +1,71 @@
+{
+    "Materials":
+    {
+        "diffuse_white":
+        {
+            "TYPE":"Diffuse",
+            "RGB":[0.729, 0.729, 0.729]
+        },
+        "light":
+        {
+            "TYPE":"Emitting",
+            "RGB":[1.0, 1.0, 1.0],
+            "EMITTANCE":5.0
+        },
+        "diffuse_red":
+        {
+            "TYPE":"Diffuse",
+            "RGB":[0.651, 0.051, 0.051]
+        },
+        "diffuse_green":
+        {
+            "TYPE":"Diffuse",
+            "RGB":[0.122, 0.451, 0.149]
+        },
+        "specular_white":
+        {
+            "TYPE":"Specular",
+            "RGB":[0.98, 0.98, 0.98],
+            "ROUGHNESS":0.0
+        },
+        "transmissive_glass":
+        {
+            "TYPE":"Transmissive",
+            "RGB":[0.98, 0.98, 0.98],
+            "IOR": 1.55
+        }
+    },
+
+    "Objects":
+    [
+        {
+            "TYPE":"cube",
+            "MATERIAL":"diffuse_white",
+            "TRANS":[0.0,0.0,0.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[100.0,0.01,100.0]
+        }
+    ],
+    
+    "Camera":
+    {
+        "RES":[1200, 1200],
+        "FOVY":45.0,
+        "ITERATIONS":10000,
+        "DEPTH":12,
+        "FILE":"cornell_dragon",
+        "EYE":[0.0,5.0,10.5],
+        "LOOKAT":[0.0,5.0,0.0],
+        "UP":[0.0,1.0,0.0]
+    },
+    
+
+    "Imports": [
+        { "PATH": "./models/Dragon/dragon.gltf", "TRANS": [0.0, 0.0, 0.0], "ROTAT": [0.0, 20.0, 0.0], "SCALE": [1.3, 1.3, 1.3] }
+    ],
+    
+    "EnvironmentMap":
+    {
+        "Path": "./textures/brown_photostudio_02_4k.hdr"
+    }
+}
