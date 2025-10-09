@@ -1,3 +1,5 @@
+
+
 #include "glslUtility.hpp"
 #include "image.h"
 #include "pathtrace.h"
@@ -13,6 +15,10 @@
 #include "ImGui/imgui.h"
 #include "ImGui/imgui_impl_glfw.h"
 #include "ImGui/imgui_impl_opengl3.h"
+
+#define TINYGLTF_IMPLEMENTATION
+
+#include "tiny_gltf.h"
 
 #include <cuda_runtime.h>
 #include <cuda_gl_interop.h>
@@ -58,6 +64,9 @@ GLFWwindow* window;
 GuiDataContainer* imguiData = NULL;
 ImGuiIO* io = nullptr;
 bool mouseOverImGuiWinow = false;
+
+bool useAntiAliasing = true;
+bool prevUseAntiAliasing = useAntiAliasing;
 
 // Forward declarations for window loop and interactivity
 void runCuda();
@@ -273,12 +282,14 @@ void RenderImGui()
     ImGui::Begin("Path Tracer Analytics");                  // Create a window called "Hello, world!" and append into it.
     
     // LOOK: Un-Comment to check the output window and usage
-    //ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
-    //ImGui::Checkbox("Demo Window", &show_demo_window);      // Edit bools storing our window open/close state
+    ImGui::Text("Parameters");               // Display some text (you can use a format strings too)
+    ImGui::Checkbox("AntiAliasing", &useAntiAliasing);      // Edit bools storing our window open/close state
     //ImGui::Checkbox("Another Window", &show_another_window);
 
     //ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
     //ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
+    ImGui::SliderInt("Depth", &renderState->traceDepth, 1, 10);
+    ImGui::SliderInt("Iterations", reinterpret_cast<int*>(&renderState->iterations), 1, 10000);
 
     //if (ImGui::Button("Button"))                            // Buttons return true when clicked (most widgets return true when edited/activated)
     //    counter++;
@@ -359,14 +370,14 @@ int main(int argc, char** argv)
     // Set up camera stuff from loaded path tracer settings
     iteration = 0;
     renderState = &scene->state;
-    Camera& cam = renderState->camera;
+    Camera& cam = renderState->cameras[renderState->activeCamera];
     width = cam.resolution.x;
     height = cam.resolution.y;
 
     glm::vec3 view = cam.view;
     glm::vec3 up = cam.up;
-    glm::vec3 right = glm::cross(view, up);
-    up = glm::cross(right, view);
+    glm::vec3 right = cam.right;
+    //up = glm::cross(right, view);
 
     cameraPosition = cam.position;
 
@@ -420,10 +431,12 @@ void saveImage()
 
 void runCuda()
 {
-    if (camchanged)
+    bool useAntiAliasingChanged = prevUseAntiAliasing != useAntiAliasing;
+    prevUseAntiAliasing = useAntiAliasing;
+    if (camchanged || useAntiAliasingChanged)
     {
         iteration = 0;
-        Camera& cam = renderState->camera;
+        Camera& cam = renderState->cameras[renderState->activeCamera];
         cameraPosition.x = zoom * sin(phi) * sin(theta);
         cameraPosition.y = zoom * cos(theta);
         cameraPosition.z = zoom * cos(phi) * sin(theta);
@@ -458,7 +471,7 @@ void runCuda()
 
         // execute the kernel
         int frame = 0;
-        pathtrace(pbo_dptr, frame, iteration);
+        pathtrace(pbo_dptr, frame, iteration, useAntiAliasing);
 
         // unmap buffer object
         cudaGLUnmapBufferObject(pbo);
@@ -492,7 +505,7 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
             case GLFW_KEY_SPACE:
                 camchanged = true;
                 renderState = &scene->state;
-                Camera& cam = renderState->camera;
+                Camera& cam = renderState->cameras[renderState->activeCamera];
                 cam.lookAt = ogLookAt;
                 break;
         }
@@ -535,7 +548,7 @@ void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
     else if (middleMousePressed)
     {
         renderState = &scene->state;
-        Camera& cam = renderState->camera;
+        Camera& cam = renderState->cameras[renderState->activeCamera];
         glm::vec3 forward = cam.view;
         forward.y = 0.0f;
         forward = glm::normalize(forward);
