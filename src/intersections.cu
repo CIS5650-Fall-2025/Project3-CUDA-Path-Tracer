@@ -1,4 +1,31 @@
 #include "intersections.h"
+__device__ bool visibleToInfinity(const glm::vec3& origin, const glm::vec3& dir,
+                                  const Geom* geoms, int geoms_size)
+{
+    Ray r; r.origin = origin + dir * 0.001f; r.direction = glm::normalize(dir);
+    glm::vec3 tmp_intersect, tmp_normal;
+    bool outside;
+    for (int i = 0; i < geoms_size; ++i){
+        const Geom& g = geoms[i];
+        float t = -1.0f;
+        if (g.type == CUBE) {
+            t = boxIntersectionTest((Geom&)g, r, tmp_intersect, tmp_normal, outside);
+        } else if (g.type == SPHERE) {
+            t = sphereIntersectionTest((Geom&)g, r, tmp_intersect, tmp_normal, outside);
+        } else if (g.type == MESH) {
+            glm::vec3 invD = 1.0f / r.direction;
+            glm::vec3 t0 = (g.bboxMin - r.origin) * invD;
+            glm::vec3 t1 = (g.bboxMax - r.origin) * invD;
+            glm::vec3 tmin = glm::min(t0, t1);
+            glm::vec3 tmax = glm::max(t0, t1);
+            float tEnter = fmaxf(fmaxf(tmin.x, tmin.y), tmin.z);
+            float tExit  = fminf(fminf(tmax.x, tmax.y), tmax.z);
+            if (tExit >= fmaxf(tEnter, 0.0f)) t = tEnter > 0.0f ? tEnter : tExit;
+        }
+        if (t > 0.0f) return false;
+    }
+    return true;
+}
 
 __host__ __device__ float boxIntersectionTest(
     Geom box,
@@ -110,4 +137,65 @@ __host__ __device__ float sphereIntersectionTest(
     }
 
     return glm::length(r.origin - intersectionPoint);
+}
+
+__host__ __device__ bool triangleIntersectionTest(
+    Triangle triangle,
+    const Vertex* vertices,
+    Ray r,
+    glm::vec3 &intersectionPoint,
+    glm::vec3 &normal,
+    glm::vec2 &uv,
+    float &t)
+{
+    // Get triangle vertices using indices
+    glm::vec3 v0 = vertices[triangle.idx_v0].pos;
+    glm::vec3 v1 = vertices[triangle.idx_v1].pos;
+    glm::vec3 v2 = vertices[triangle.idx_v2].pos;
+    
+    // Moller-Trumbore algorithm
+    glm::vec3 edge1 = v1 - v0;
+    glm::vec3 edge2 = v2 - v0;
+    glm::vec3 h = glm::cross(r.direction, edge2);
+    float a = glm::dot(edge1, h);
+    
+    if (a > -0.00001f && a < 0.00001f) {
+        return false; // Ray is parallel to triangle
+    }
+    
+    float f = 1.0f / a;
+    glm::vec3 s = r.origin - v0;
+    float u = f * glm::dot(s, h);
+    
+    if (u < 0.0f || u > 1.0f) {
+        return false;
+    }
+    
+    glm::vec3 q = glm::cross(s, edge1);
+    float v = f * glm::dot(r.direction, q);
+    
+    if (v < 0.0f || u + v > 1.0f) {
+        return false;
+    }
+    
+    t = f * glm::dot(edge2, q);
+    
+    if (t > 0.00001f) { // Ray intersection
+        intersectionPoint = r.origin + t * r.direction;
+        
+        // Interpolate normal using barycentric coordinates
+        float w = 1.0f - u - v;
+        normal = glm::normalize(w * vertices[triangle.idx_v0].nor + 
+                               u * vertices[triangle.idx_v1].nor + 
+                               v * vertices[triangle.idx_v2].nor);
+        
+        // Interpolate UV coordinates using barycentric coordinates
+        uv = w * vertices[triangle.idx_v0].uv + 
+             u * vertices[triangle.idx_v1].uv + 
+             v * vertices[triangle.idx_v2].uv;
+        
+        return true;
+    }
+    
+    return false;
 }

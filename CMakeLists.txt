@@ -54,9 +54,12 @@ set(headers
     src/intersections.h
     src/glslUtility.hpp
     src/pathtrace.h
+    src/env.h
     src/scene.h
     src/sceneStructs.h
     src/utilities.h
+    src/bvh.hpp
+    src/texture.h
 )
 
 set(sources
@@ -69,6 +72,10 @@ set(sources
     src/interactions.cu
     src/scene.cpp
     src/utilities.cpp
+    src/env.cpp
+    src/env_device.cu
+    src/bvh.cpp
+    src/texture.cpp
 )
 
 set(imgui_headers
