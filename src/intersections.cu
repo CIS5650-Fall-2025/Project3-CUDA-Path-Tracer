@@ -111,3 +111,71 @@ __host__ __device__ float sphereIntersectionTest(
 
     return glm::length(r.origin - intersectionPoint);
 }
+
+
+__host__ __device__ float triangleIntersectionTest(
+    Geom tri,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    glm::vec2& uv,
+    glm::vec3& tangent,
+    glm::vec3& bitangent)
+{
+    // Transform ray to object space
+    glm::vec3 ro = multiplyMV(tri.inverseTransform, glm::vec4(r.origin, 1.0f));
+    glm::vec3 rd = glm::normalize(multiplyMV(tri.inverseTransform, glm::vec4(r.direction, 0.0f)));
+
+    Ray rt;
+    rt.origin = ro;
+    rt.direction = rd;
+
+    // Ray-plane intersection
+    glm::vec3 n = glm::normalize(glm::cross(tri.v1.position - tri.v0.position, tri.v2.position - tri.v0.position));
+    float t = (glm::dot(tri.v0.position, n) - glm::dot(ro, n)) / dot(rd, n);
+    if (t < 0.001f) return -1;
+    glm::vec3 objspaceIntersection = getPointOnRay(rt, t);
+
+    // Test if the intersection is inside the triangle
+    glm::vec3 v0v1 = tri.v1.position - tri.v0.position;
+    glm::vec3 v0v2 = tri.v2.position - tri.v0.position;
+    glm::vec3 v0p = objspaceIntersection - tri.v0.position;
+
+    float d00 = glm::dot(v0v1, v0v1);
+    float d01 = glm::dot(v0v1, v0v2);
+    float d11 = glm::dot(v0v2, v0v2);
+    float d20 = glm::dot(v0p, v0v1);
+    float d21 = glm::dot(v0p, v0v2);
+    float denom = d00 * d11 - d01 * d01;
+
+    float v = (d11 * d20 - d01 * d21) / denom;
+    float w = (d00 * d21 - d01 * d20) / denom;
+    float u = 1.0f - v - w;
+
+ 
+
+    if (u >= 0 && v >= 0 && w >= 0) {
+        // Position
+        intersectionPoint = multiplyMV(tri.transform, glm::vec4(objspaceIntersection, 1.f)); // Transform to world space
+        
+        // Normal
+        glm::vec3 objspaceNormal = glm::normalize(u * tri.v0.normal + v * tri.v1.normal + w * tri.v2.normal);
+        normal = glm::normalize(multiplyMV(tri.invTranspose, glm::vec4(objspaceNormal, 0.f))); // Transform to world space
+
+        // UV
+        uv = u * tri.v0.uv + v * tri.v1.uv + w * tri.v2.uv;
+
+        // Tangent and bitangent
+        glm::vec2 uv01 = tri.v1.uv - tri.v0.uv;
+        glm::vec2 uv02 = tri.v2.uv - tri.v0.uv;
+        float num = 1.0f / (uv01.x * uv02.y - uv01.y * uv02.x);
+        glm::vec3 objspaceTangent = glm::normalize((v0v1 * uv02.y - v0v2 * uv01.y) * num);
+        glm::vec3 objspaceBitangent = glm::normalize((v0v2 * uv01.x - v0v1 * uv02.x) * num);
+        tangent = glm::normalize(multiplyMV(tri.invTranspose, glm::vec4(objspaceTangent, 0.f)));
+        bitangent = glm::normalize(multiplyMV(tri.invTranspose, glm::vec4(objspaceBitangent, 0.f)));
+
+        return t;
+    }
+
+    return -1;
+}

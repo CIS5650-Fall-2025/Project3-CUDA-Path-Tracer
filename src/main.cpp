@@ -24,6 +24,15 @@
 #include <sstream>
 #include <string>
 
+#define checkOptixError(call)                                                   \
+  {                                                                         \
+    OptixResult res = call;                                                 \
+    if (res != OPTIX_SUCCESS) {                                             \
+      fprintf(stderr, "OptiX call (%s) failed with code %d\n", #call, res); \
+      exit(2);                                                              \
+    }                                                                       \
+  }
+
 static std::string startTimeString;
 
 // For camera controls
@@ -286,6 +295,14 @@ void RenderImGui()
     //ImGui::Text("counter = %d", counter);
     ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+
+    ImGui::Checkbox("Stream compaction", &imguiData->tog_stream_comp);
+    ImGui::Checkbox("Material sort", &imguiData->tog_material_sort);
+    ImGui::Checkbox("Russion Rulette", &imguiData->tog_rr);
+
+    //if (ImGui::Button("Material sort")) imguiData->tog_material_sort = 1 - imguiData->tog_material_sort;
+    //if (ImGui::Button("Russion Rulette")) imguiData->tog_rr = 1 - imguiData->tog_rr;
+
     ImGui::End();
 
 
@@ -342,16 +359,22 @@ int main(int argc, char** argv)
 {
     startTimeString = currentTimeString();
 
-    if (argc < 2)
+    if (argc < 1)
     {
         printf("Usage: %s SCENEFILE.json\n", argv[0]);
         return 1;
     }
 
-    const char* sceneFile = argv[1];
+    std::vector<std::string> sceneFiles;
+    
+    for (int i = 1; i < argc; ++i) {
+        const char* sceneFile = argv[i];
+        std::cout << sceneFile << std::endl;
+        sceneFiles.push_back(sceneFile);
+    }
 
     // Load scene file
-    scene = new Scene(sceneFile);
+    scene = new Scene(sceneFiles);
 
     //Create Instance for ImGUIData
     guiData = new GuiDataContainer();
@@ -411,7 +434,7 @@ void saveImage()
     std::string filename = renderState->imageName;
     std::ostringstream ss;
     ss << filename << "." << startTimeString << "." << samples << "samp";
-    filename = ss.str();
+    filename = "temp_img/" + ss.str();
 
     // CHECKITOUT
     img.savePNG(filename);
