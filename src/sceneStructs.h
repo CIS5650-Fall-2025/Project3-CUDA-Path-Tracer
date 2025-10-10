@@ -12,13 +12,22 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    TRIANGLE
 };
 
 struct Ray
 {
     glm::vec3 origin;
     glm::vec3 direction;
+    float t;
+};
+
+struct Texture {
+    int index = -1;        // -1 means no texture
+    int width = 0;
+    int height = 0;
+    int startIdx = 0;
 };
 
 struct Geom
@@ -31,6 +40,15 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+    glm::vec3 vertices[3];
+    glm::vec3 normals[3];
+    glm::vec2 uvs[3];
+    glm::vec3 centroid() const{
+        if (type == TRIANGLE)
+            return (vertices[0] + vertices[1] + vertices[2]) / 3.0f;
+        else
+            return translation;
+    };
 };
 
 struct Material
@@ -45,6 +63,11 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+
+    Texture diffuseTexture;
+    Texture bumpTexture;
+    float bumpStrength = 1.0f;
+    bool useProceduralTexture = false;
 };
 
 struct Camera
@@ -57,6 +80,8 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+    float focalDistance;
+    float apertureRadius;
 };
 
 struct RenderState
@@ -84,4 +109,7 @@ struct ShadeableIntersection
   float t;
   glm::vec3 surfaceNormal;
   int materialId;
+  glm::vec2 uv;
+  int geomIndex;
 };
+
