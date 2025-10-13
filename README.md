@@ -8,13 +8,13 @@ CUDA Path Tracer
 * Tested on: Windows 11, Intel(R) CORE(TM) Ultra 9 275HX @ 2.70GHz 32.0GB, NVIDIA GeFORCE RTX 5080 Laptop GPU 16384MB
 
 # CIS 5650 Project 3 - Path Tracer
-![](img/splash2.png)
+![](img/splash.png)
 ![](img/splash3.png)
 ![](img/chinese.png)
 This project involved creating a path-traced renderer using CUDA. All of the path tracing logic is executed on CUDA kernels, the result of which is transferred to an OpenGL texture object for display.
 
 ### Path Tracing
-![](img/splash.png) 
+![](img/splash2.png) 
 Path tracing is a rendering technique that simulates how light bounces and interacts with surfaces. The process starts by defining a camera, and then shooting rays out 
 into the scene from that point. What makes path tracing able to generate such photorealistic renders is that when we shoot out the rays, at the intersection point between the ray 
 and the scene geometry, we then shoot out another ray in some direction, based on the intersected material's properties. We then continue this until we reach a specified depth or 
