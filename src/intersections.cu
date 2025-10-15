@@ -18,7 +18,6 @@ __host__ __device__ float boxIntersectionTest(
     for (int xyz = 0; xyz < 3; ++xyz)
     {
         float qdxyz = q.direction[xyz];
-        /*if (glm::abs(qdxyz) > 0.00001f)*/
         {
             float t1 = (-0.5f - q.origin[xyz]) / qdxyz;
             float t2 = (+0.5f - q.origin[xyz]) / qdxyz;
@@ -52,7 +51,6 @@ __host__ __device__ float boxIntersectionTest(
         normal = glm::normalize(multiplyMV(box.invTranspose, glm::vec4(tmin_n, 0.0f)));
         return glm::length(r.origin - intersectionPoint);
     }
-
     return -1;
 }
 
@@ -110,4 +108,76 @@ __host__ __device__ float sphereIntersectionTest(
     }
 
     return glm::length(r.origin - intersectionPoint);
+}
+
+__host__ __device__ float triangleIntersectionTest(Triangle tri,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside,
+    glm::vec2& uv)
+{
+    glm::vec3 bary;
+    bool intersect;
+    float t;
+    intersect = glm::intersectRayTriangle(r.origin, r.direction, tri.vertices[0].position, tri.vertices[1].position, tri.vertices[2].position, bary);
+
+    if (intersect)
+    {
+        float w = 1 - bary.x - bary.y;
+        intersectionPoint = w * tri.vertices[0].position + bary.x * tri.vertices[1].position + bary.y * tri.vertices[2].position;
+        normal = glm::normalize(w * tri.vertices[0].normal + bary.x * tri.vertices[1].normal + bary.y * tri.vertices[2].normal);
+        uv = w * tri.vertices[0].texCoord + bary.x * tri.vertices[1].texCoord + bary.y * tri.vertices[2].texCoord;
+
+        t = bary.z;
+    }
+    else
+    {
+        t = -1;
+    }
+    return t;
+
+    return 0;
+}
+
+__host__ __device__ void boxAABB(Geom& box)
+{
+    glm::vec3 min(1e30f);
+    glm::vec3 max(-1e30f);
+
+    glm::vec3 corners[8] = 
+    {
+        {-0.5f, -0.5f, -0.5f},
+        { 0.5f, -0.5f, -0.5f},
+        {-0.5f,  0.5f, -0.5f},
+        { 0.5f,  0.5f, -0.5f},
+        {-0.5f, -0.5f,  0.5f},
+        { 0.5f, -0.5f,  0.5f},
+        {-0.5f,  0.5f,  0.5f},
+        { 0.5f,  0.5f,  0.5f}
+    };
+
+    for (int i = 0; i < 8; i++) 
+    {
+        glm::vec3 corner = multiplyMV(box.transform, glm::vec4(corners[i], 1.0f));
+        min = glm::min(min, corner);
+        max = glm::max(max, corner);
+    }
+
+    box.aabb.min = min;
+    box.aabb.max = max;
+}
+
+__host__ __device__ void sphereAABB(Geom& sphere)
+{
+    glm::vec3 center = multiplyMV(sphere.transform, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+
+    float scaleX = glm::length(glm::vec3(sphere.transform[0])); // column 0
+    float scaleY = glm::length(glm::vec3(sphere.transform[1])); // column 1
+    float scaleZ = glm::length(glm::vec3(sphere.transform[2])); // column 2
+
+    float radius = 0.5f * glm::max(scaleX, glm::max(scaleY, scaleZ));
+
+    sphere.aabb.min = center - glm::vec3(radius);
+    sphere.aabb.max = center + glm::vec3(radius);
 }

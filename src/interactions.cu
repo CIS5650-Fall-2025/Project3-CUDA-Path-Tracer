@@ -4,6 +4,8 @@
 
 #include <thrust/random.h>
 
+using namespace glm;
+
 __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
     glm::vec3 normal,
     thrust::default_random_engine &rng)
@@ -44,14 +46,67 @@ __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
         + sin(around) * over * perpendicularDirection2;
 }
 
-__host__ __device__ void scatterRay(
-    PathSegment & pathSegment,
-    glm::vec3 intersect,
-    glm::vec3 normal,
-    const Material &m,
-    thrust::default_random_engine &rng)
+__host__ __device__ vec3 reflect(vec3 V, vec3 N)
 {
-    // TODO: implement this.
-    // A basic implementation of pure-diffuse shading will just call the
-    // calculateRandomDirectionInHemisphere defined above.
+    return V - 2 * dot(V, N) * N;
+}
+
+__device__ vec3 sampleEnv(PathSegment& pathSegment, cudaTextureObject_t* env)
+{
+    vec3 dir = pathSegment.ray.direction;
+
+    float u = atan2f(dir.z, dir.x) * (0.5f / PI) + 0.5f;
+    float v = 0.5f - asinf(glm::clamp(dir.y, -1.f, 1.f)) / PI;
+
+    float4 c = tex2D<float4>(*env, u, v);
+    vec3 color = vec3(c.x, c.y, c.z);
+    return glm::clamp(color, vec3(0.0f, 0.0f, 0.0f), vec3(1.0f, 1.0f, 1.0f) * 100.0f);
+}
+
+__device__ Sample sampleBSDF(
+    PathSegment& pathSegment,
+    ShadeableIntersection& intersection,
+    const Material &m,
+    thrust::default_random_engine &rng,
+    cudaTextureObject_t* textures,
+    bool texturing)
+{
+    Sample sample;
+    vec2 uv = intersection.uv;
+
+    vec3 normal = intersection.surfaceNormal;
+    vec3 color = m.color;
+    float roughness = m.roughness;
+    float metallic = m.metallic;
+    
+    if (texturing)
+    {
+        if (m.normTexId >= 0)
+        {
+            float4 n = tex2D<float4>(textures[m.normTexId], uv.x, uv.y);
+            normal = normalize(vec3(n.x, n.y, n.z) * 2.0f - 1.0f);
+        }
+        if (m.diffTexId >= 0)
+        {
+            float4 c = tex2D<float4>(textures[m.diffTexId], uv.x, uv.y);
+            color = vec3(c.x, c.y, c.z);
+        }
+        if (m.roughTexId >= 0)
+        {
+            float4 r = tex2D<float4>(textures[m.roughTexId], uv.x, uv.y);
+            metallic = glm::clamp(r.x, 0.0f, 1.0f);
+            roughness = glm::clamp(r.y, 0.0f, 1.0f);
+        }
+    }
+
+    vec3 diffDir = calculateRandomDirectionInHemisphere(normal, rng);
+    vec3 refDir = reflect(pathSegment.ray.direction, normal);
+    vec3 intersect = pathSegment.ray.origin + pathSegment.ray.direction * intersection.t;
+
+    sample.wi.origin = intersect + normal * EPSILON;
+
+    sample.wi.direction = glm::mix(refDir, diffDir, roughness);
+
+    sample.lo = color;
+    return sample;
 }

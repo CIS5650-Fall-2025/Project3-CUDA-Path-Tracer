@@ -171,8 +171,7 @@ void cleanupCuda()
 
 void initCuda()
 {
-    cudaGLSetGLDevice(0);
-
+    CUDA_CHECK(cudaGLSetGLDevice(0));
     // Clean up on program exit
     atexit(cleanupCuda);
 }
@@ -264,33 +263,57 @@ void RenderImGui()
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
+    bool changed = false;
+
     bool show_demo_window = true;
     bool show_another_window = false;
-    ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
     static float f = 0.0f;
     static int counter = 0;
+    int prevGeoms = scene->geomsPerLeaf;
+
+    // GUI Params
 
     ImGui::Begin("Path Tracer Analytics");                  // Create a window called "Hello, world!" and append into it.
-    
-    // LOOK: Un-Comment to check the output window and usage
-    //ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
-    //ImGui::Checkbox("Demo Window", &show_demo_window);      // Edit bools storing our window open/close state
-    //ImGui::Checkbox("Another Window", &show_another_window);
-
-    //ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
-    //ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
-
-    //if (ImGui::Button("Button"))                            // Buttons return true when clicked (most widgets return true when edited/activated)
-    //    counter++;
-    //ImGui::SameLine();
-    //ImGui::Text("counter = %d", counter);
-    ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
-    ImGui::End();
+    ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
 
+    // GUI Options
+    
+    if (ImGui::Checkbox("Early Termination", &scene->streamCompaction)) changed = true;
+    if (ImGui::Checkbox("Material Sort", &scene->matSort)) changed = true;
+    if (ImGui::Checkbox("Environment Mapping", &scene->environmentMapping)) changed = true;
+    if (ImGui::Checkbox("Texture Mapping", &scene->texturing)) changed = true;
+    if (ImGui::Checkbox("BVH", &scene->bvh)) changed = true;
+    if (ImGui::Checkbox("Depth of Field", &scene->dof)) changed = true;
+    if (ImGui::SliderInt("Trace Depth", &scene->traceDepth, 1, 12)) changed = true;
+    if (ImGui::SliderInt("Iterations", &scene->iterations, 1, 50000)) changed = true;
+    if (ImGui::SliderFloat("Lens Radius", &scene->state.camera.lensRadius, 0.0f, 1.0f)) changed = true;
+    if (ImGui::SliderFloat("Focal Distance", &scene->state.camera.focalDistance, 0.1f, 200.0f)) changed = true;
+    if (ImGui::SliderFloat("Env Gain", &scene->envGain, 0.0f, 2.5f)) changed = true;
+    if (ImGui::SliderInt("BVH Leaf Geom Count", &scene->geomsPerLeaf, 1, 20)) changed = true;
+    auto& cam = scene->state.camera;
+    ImGui::Text("Camera Position: (%.3f, %.3f, %.3f)",
+        cam.position.x, cam.position.y, cam.position.z);
+    ImGui::Text("Camera Look At: (%.3f, %.3f, %.3f)",
+        cam.lookAt.x, cam.lookAt.y, cam.lookAt.z);
+
+    scene->state.iterations = scene->iterations;
+    scene->state.traceDepth = scene->traceDepth;
+
+    if (prevGeoms != scene->geomsPerLeaf)
+    {
+        scene->buildAccelerationStructures();
+    }
+
+    ImGui::End();
 
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+    if (changed)
+    {
+        iteration = 0;
+    }
 
 }
 
@@ -386,6 +409,11 @@ int main(int argc, char** argv)
     InitImguiData(guiData);
     InitDataContainer(guiData);
 
+    // texture loading
+    scene->createTextureObjects();
+    scene->loadEnv();
+
+
     // GLFW main loop
     mainLoop();
 
@@ -457,8 +485,7 @@ void runCuda()
         cudaGLMapBufferObject((void**)&pbo_dptr, pbo);
 
         // execute the kernel
-        int frame = 0;
-        pathtrace(pbo_dptr, frame, iteration);
+        pathtrace(pbo_dptr, iteration);
 
         // unmap buffer object
         cudaGLUnmapBufferObject(pbo);
@@ -478,6 +505,10 @@ void runCuda()
 
 void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods)
 {
+    float step = 0.25f;
+    glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f);
+    Camera& cam = renderState->camera;
+
     if (action == GLFW_PRESS)
     {
         switch (key)
@@ -492,8 +523,23 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
             case GLFW_KEY_SPACE:
                 camchanged = true;
                 renderState = &scene->state;
-                Camera& cam = renderState->camera;
                 cam.lookAt = ogLookAt;
+                break;
+        }
+    }
+    if (action != GLFW_RELEASE)
+    {
+        switch (key)
+        {
+            case GLFW_KEY_E:
+                cam.lookAt += up * step;
+                cam.position += up * step;
+                camchanged = true;
+                break;
+            case GLFW_KEY_Q:
+                cam.lookAt -= up * step;
+                cam.position -= up * step;
+                camchanged = true;
                 break;
         }
     }
@@ -545,6 +591,8 @@ void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
 
         cam.lookAt -= (float)(xpos - lastX) * right * 0.01f;
         cam.lookAt += (float)(ypos - lastY) * forward * 0.01f;
+        cam.position -= (float)(xpos - lastX) * right * 0.01f;
+        cam.position += (float)(ypos - lastY) * forward * 0.01f;
         camchanged = true;
     }
 
