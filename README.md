@@ -123,7 +123,7 @@ Stream compaction removes terminated rays from the active pool between bounces. 
 
 ![stream_compaction](img/sc.png)
 
-However, testing revealed that stream compaction actually decreased performance in practice. The partition operation incurs overhead by traversing the ray array and shuffling memory every bounce. This cost is only justified if enough rays are culled to offset it. In enclosed scenes like the Cornell box where most rays bounce multiple times, few rays terminate early enough to make compaction worthwhile. Additionally, the memory shuffle can disrupt cache coherency by destroying spatial locality. The graph above shows this performance decrease, though in more open scenes with many escaping rays, stream compaction would likely provide greater benefit.
+However, testing revealed that stream compaction had little impact on performance in practice. The partition operation incurs overhead by traversing the ray array and shuffling memory every bounce. This cost is only justified if enough rays are culled to offset it. In enclosed scenes like the Cornell box where most rays bounce multiple times, few rays terminate early enough to make compaction worthwhile. Additionally, the memory shuffle can disrupt cache coherency by destroying spatial locality. The graph above shows this slight performance decrease, though in more open scenes with many escaping rays, stream compaction would likely provide greater benefit.
 
 ### Material Sorting
 
@@ -131,8 +131,7 @@ Similar to stream compaction, we can try and optimize the path tracer by sorting
 
 ![sorting](img/sorting.png)
 
-The graph above shows little to no change between using material sorting and not. If anything, there is a slight performance decrease as it takes time to sort the materials. If there were individual kernels for each material and there were more materials in the scene, this would have a more profound impact.
-
+The graph above shows a significant decrease in performance between using material sorting and not. This is likely due to the large overhead in setup and computation for performing material sorting while not having nearly enough materials in the scene to justify using it.
 REFERENCES
 ================
 
