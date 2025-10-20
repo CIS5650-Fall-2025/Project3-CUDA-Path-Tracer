@@ -132,6 +132,7 @@ Similar to stream compaction, we can try and optimize the path tracer by sorting
 ![sorting](img/sorting.png)
 
 The graph above shows a significant decrease in performance between using material sorting and not. This is likely due to the large overhead in setup and computation for performing material sorting while not having nearly enough materials in the scene to justify using it.
+
 REFERENCES
 ================
 
