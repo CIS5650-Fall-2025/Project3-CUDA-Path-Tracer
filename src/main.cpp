@@ -286,6 +286,49 @@ void RenderImGui()
     //ImGui::Text("counter = %d", counter);
     ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+    ImGui::Checkbox("Sort by material", &imguiData->SortByMaterial);
+    ImGui::Checkbox("Enable RR", &guiData->UseRussianRoulette);
+    ImGui::Checkbox("Direct Lighting (NEE)", &guiData->UseDirectLighting);
+    ImGui::Checkbox("Use BVH Acceleration", &guiData->UseBVH);
+    ImGui::Checkbox("Use Denoiser", &guiData->UseDenoiser);
+    ImGui::SliderFloat("Exposure (EV)", &guiData->Exposure, -5.0f, 5.0f);
+    ImGui::SameLine();
+    if (ImGui::Button("Reset")) guiData->Exposure = 0.0f;
+    ImGui::SliderFloat("Gamma", &guiData->Gamma, 1.0f, 2.4f);
+    ImGui::Text("Tone Mapping");
+    const char* modes[] = { "None", "Reinhard", "ACES" };
+    ImGui::Combo("Mode", &guiData->ToneMappingMode, modes, IM_ARRAYSIZE(modes));
+    ImGui::Separator();
+    ImGui::Text("Depth of Field");
+
+    if (ImGui::InputFloat("Aperture Size", &guiData->LensRadius, 0.01f, 0.1f, "%.3f")) {
+        guiData->LensRadius = glm::clamp(guiData->LensRadius, 0.0f, 1.0f);
+        scene->state.camera.lensRadius = guiData->LensRadius;
+        iteration = 0;
+    }
+
+    if (ImGui::InputFloat("Focal Distance", &guiData->FocalDistance, 0.1f, 1.0f, "%.2f")) {
+        guiData->FocalDistance = glm::max(guiData->FocalDistance, 0.1f);
+        scene->state.camera.focalDistance = guiData->FocalDistance;
+        iteration = 0;
+    }
+
+    if (ImGui::Button("Pinhole (No DOF)")) {
+        guiData->LensRadius = 0.0f;
+        scene->state.camera.lensRadius = 0.0f;
+        iteration = 0;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Shallow DOF")) {
+        guiData->LensRadius = 0.1f;
+        scene->state.camera.lensRadius = 0.1f;
+        iteration = 0;
+    }
+
+    if (guiData->LensRadius > 0.0f) {
+        float fNumber = guiData->FocalDistance / (2.0f * guiData->LensRadius);
+        ImGui::Text("f-number: f/%.1f", fNumber);
+    }
     ImGui::End();
 
 
@@ -355,6 +398,8 @@ int main(int argc, char** argv)
 
     //Create Instance for ImGUIData
     guiData = new GuiDataContainer();
+    guiData->SortByMaterial = true;
+
 
     // Set up camera stuff from loaded path tracer settings
     iteration = 0;

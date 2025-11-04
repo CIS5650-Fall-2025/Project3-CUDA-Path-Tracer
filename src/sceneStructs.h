@@ -12,7 +12,8 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    TRIANGLE_MESH
 };
 
 struct Ray
@@ -31,20 +32,80 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+
+    // For triangle meshes loaded from glTF
+    int meshIndex = -1; 
+};
+
+struct TriangleMeshData {
+    float* vertices;        
+    float* normals;         
+    float* texcoords;
+    float* tangents;
+    unsigned int* indices;  
+    int triangleCount;    
+};
+
+struct MeshData {
+    std::vector<float> vertices;   
+    std::vector<float> normals;    
+    std::vector<float> texcoords; 
+    std::vector<float> tangents; 
+    std::vector<unsigned int> indices;
 };
 
 struct Material
 {
-    glm::vec3 color;
+    // Base properties
+    glm::vec3 color = glm::vec3(1.0f);   
     struct
     {
-        float exponent;
-        glm::vec3 color;
+        float exponent = 0.0f;
+        glm::vec3 color = glm::vec3(0.0f);
     } specular;
-    float hasReflective;
-    float hasRefractive;
-    float indexOfRefraction;
-    float emittance;
+
+    float hasReflective = 0.0f;
+    float hasRefractive = 0.0f;
+    float indexOfRefraction = 1.5f;
+    float emittance = 0.0f;
+
+    // PBR factors
+    float roughness = 1.0f;          
+    float metallic = 0.0f;        
+
+    int baseColorTexture = -1;
+    int metallicRoughnessTexture = -1;
+    int normalTexture = -1;
+    int emissiveTexture = -1; 
+	int occlusionTexture = -1;
+
+    float occlusionStrength = 1.0f;
+    float transmission = 0.0f;        
+    float thickness = 0.0f;           
+    float attenuationDistance = 1e6f;  
+    glm::vec3 attenuationColor = glm::vec3(1.0f);
+
+    glm::vec3 emissiveFactor = glm::vec3(0.0f);
+
+    float alphaCutoff = 0.5f;
+    int alphaMode = 0;
+};
+
+
+struct Texture {
+    unsigned char* data;
+    int width;
+    int height;
+    int channels;
+};
+
+struct EnvironmentMap {
+    cudaTextureObject_t texture;
+    int width;
+    int height;
+    float* marginalCDF;      
+    float* conditionalCDF;  
+    float totalLuminance;
 };
 
 struct Camera
@@ -57,6 +118,9 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+
+    float lensRadius;      // Aperture size (0 = pinhole)
+    float focalDistance;   // Distance to focal plane
 };
 
 struct RenderState
@@ -74,6 +138,8 @@ struct PathSegment
     glm::vec3 color;
     int pixelIndex;
     int remainingBounces;
+    float prevBsdfPdf;
+    unsigned char prevWasDelta;
 };
 
 // Use with a corresponding PathSegment to do:
@@ -83,5 +149,8 @@ struct ShadeableIntersection
 {
   float t;
   glm::vec3 surfaceNormal;
+  glm::vec2 uv;
+  glm::vec4 tangent;
   int materialId;
+  int geomId;
 };

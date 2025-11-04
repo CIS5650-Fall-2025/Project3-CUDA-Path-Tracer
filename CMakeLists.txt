@@ -34,7 +34,7 @@ else(UNIX)
     set(GLFW_ROOT_DIR ${EXTERNAL})
     set(GLFW_USE_STATIC_LIBS ON)
     find_package(GLFW REQUIRED)
-
+    
     set(GLEW_ROOT_DIR ${EXTERNAL})
     set(GLEW_USE_STATIC_LIBS ON)
     find_package(GLEW REQUIRED)
@@ -48,6 +48,9 @@ set(GLM_ROOT_DIR "${CMAKE_SOURCE_DIR}/external")
 find_package(GLM REQUIRED)
 include_directories(${GLM_INCLUDE_DIRS})
 
+include_directories(${EXTERNAL}/include)
+link_directories(${EXTERNAL}/lib)
+
 set(headers
     src/image.h
     src/interactions.h
@@ -57,6 +60,13 @@ set(headers
     src/scene.h
     src/sceneStructs.h
     src/utilities.h
+    src/pathHelpers.h
+    src/sortKeys.h
+    src/directLighting.h
+    src/bvh.h
+    src/textureSampling.h
+    src/environmentSampling.h
+    src/loader.h
 )
 
 set(sources
@@ -69,6 +79,13 @@ set(sources
     src/interactions.cu
     src/scene.cpp
     src/utilities.cpp
+    src/pathHelpers.cu
+    src/sortKeys.cu
+    src/directLighting.cu
+    src/bvh.cu
+    src/tiny_gltf.cpp
+    src/textureSampling.cu
+    src/loader.cpp
 )
 
 set(imgui_headers
@@ -106,10 +123,17 @@ source_group("ImGui\\Sources" FILES ${imgui_sources})
 #add_subdirectory(src/ImGui)
 #add_subdirectory(stream_compaction)  # TODO: uncomment if using your stream compaction
 
-add_executable(${CMAKE_PROJECT_NAME} ${sources} ${headers} ${imgui_sources} ${imgui_headers})
+add_executable(${CMAKE_PROJECT_NAME} ${sources} ${headers} ${imgui_sources} ${imgui_headers} "external/include/tiny_gltf.h" "src/tiny_gltf.cpp")
 target_link_libraries(${CMAKE_PROJECT_NAME}
     ${GL_LIBRARIES}
+    OpenImageDenoise
+    OpenImageDenoise_core
     #stream_compaction  # TODO: uncomment if using your stream compaction
+)
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_SOURCE_DIR}/external/bin
+        $<TARGET_FILE_DIR:${CMAKE_PROJECT_NAME}>
 )
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CUDA_ARCHITECTURES native)
