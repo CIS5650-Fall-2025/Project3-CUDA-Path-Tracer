@@ -12,7 +12,8 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    MESH
 };
 
 struct Ray
@@ -31,7 +32,31 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+
+    int mesh_id = -1;
 };
+
+struct Triangle {
+    glm::vec3 v0, v1, v2;
+    glm::vec3 n0, n1, n2; 
+    int materialid;
+    int geomId;         
+};
+
+struct AABB {
+    glm::vec3 bmin = glm::vec3(FLT_MAX);
+    glm::vec3 bmax = glm::vec3(-FLT_MAX);
+};
+
+struct BVHNode {
+    AABB box;      
+    int left;      
+    int right;     
+    int firstTri;  
+    int triCount;  
+};
+
+
 
 struct Material
 {
