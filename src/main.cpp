@@ -4,6 +4,8 @@
 #include "scene.h"
 #include "sceneStructs.h"
 #include "utilities.h"
+#include "intersections.h"
+#include "json.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtx/transform.hpp>
@@ -14,6 +16,8 @@
 #include "ImGui/imgui_impl_glfw.h"
 #include "ImGui/imgui_impl_opengl3.h"
 
+#include "tiny_gltf.h"
+
 #include <cuda_runtime.h>
 #include <cuda_gl_interop.h>
 
@@ -23,6 +27,9 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <chrono>
+
+#define TESTS 1
 
 static std::string startTimeString;
 
@@ -286,6 +293,21 @@ void RenderImGui()
     //ImGui::Text("counter = %d", counter);
     ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+
+    if (ImGui::CollapsingHeader("Options", ImGuiTreeNodeFlags_None))
+    {
+        ImGui::Checkbox("StreamCompaction", &renderState->doStreamCompaction);
+        ImGui::Checkbox("MaterialSorting", &renderState->doMaterialSorting);
+        ImGui::Checkbox("BVH", &renderState->doBVH);
+        ImGui::Checkbox("ACES", &renderState->doACES);
+        ImGui::Checkbox("Reinhard", &renderState->doReinhard);
+        ImGui::Checkbox("GammaCorrection", &renderState->doGammaCorrection);
+        ImGui::Checkbox("RussianRoulette", &renderState->doRussianRoulette);
+        ImGui::Checkbox("Denoising", &renderState->doDenoising);
+        ImGui::Checkbox("DenoisingOutput", &renderState->doDenoisingOutput);
+    }
+
+
     ImGui::End();
 
 
@@ -335,6 +357,326 @@ void mainLoop()
 }
 
 //-------------------------------
+//------------TESTS--------------
+//-------------------------------
+
+void triangleTest() {
+    Ray r = Ray();
+    r.origin = glm::vec3(0, 0, 10);
+    r.direction = glm::vec3(0, 0, -1);
+
+    glm::vec3 intersectionPoint;
+    glm::vec3 normal, baryWeights;
+    bool notBackface;
+    // NOTE CCW
+    float t = triangleIntersectionTest(glm::vec3(-1, -1, 0), glm::vec3(1, 0, 0), glm::vec3(-1, 1, 0), r,
+        intersectionPoint, normal, baryWeights, notBackface);
+    assert(t != -1);
+
+    printf("Intersection Point: %f, %f, %f. Normal: %f, %f, %f. Frontface?: %i. t=%f",
+        intersectionPoint[0], intersectionPoint[1], intersectionPoint[2],
+        normal[0], normal[1], normal[2], notBackface, t);
+
+
+    r.direction = glm::vec3(0, 0, 1);
+    t = triangleIntersectionTest(glm::vec3(-1, -1, 0), glm::vec3(1, 0, 0), glm::vec3(-1, 1, 0), r,
+        intersectionPoint, normal, baryWeights, notBackface);
+    assert(t == -1);
+
+    r.direction = glm::vec3(0, 1, 0);
+    t = triangleIntersectionTest(glm::vec3(-1, -1, 0), glm::vec3(1, 0, 0), glm::vec3(-1, 1, 0), r,
+        intersectionPoint, normal, baryWeights, notBackface);
+    assert(t == -1);
+
+    r.direction = glm::vec3(1, 0, 0);
+    t = triangleIntersectionTest(glm::vec3(-1, -1, 0), glm::vec3(1, 0, 0), glm::vec3(-1, 1, 0), r,
+        intersectionPoint, normal, baryWeights, notBackface);
+    assert(t == -1);
+
+    r.direction = glm::normalize(glm::vec3(1, 0, 1));
+    t = triangleIntersectionTest(glm::vec3(-1, -1, 0), glm::vec3(1, 0, 0), glm::vec3(-1, 1, 0), r,
+        intersectionPoint, normal, baryWeights, notBackface);
+    assert(t == -1);
+
+    r.origin = glm::vec3(0, 0, 0.5);
+    r.direction = glm::normalize(glm::vec3(1, 0, -1));
+    t = triangleIntersectionTest(glm::vec3(-1, -1, 0), glm::vec3(1, 0, 0), glm::vec3(-1, 1, 0), r,
+        intersectionPoint, normal, baryWeights, notBackface);
+    assert(t != -1);
+}
+
+void triangleAngleTest() {
+    Ray r;
+
+    glm::vec3 intersectionPoint, normal, baryWeights;
+    bool notBackface;
+
+    // Define a triangle lying flat in the XY plane
+    glm::vec3 v0(-1, -1, 0);
+    glm::vec3 v1(1, -1, 0);
+    glm::vec3 v2(0, 1, 0);
+
+    r.origin = glm::vec3(0, 0, 1.0f); // Start above the triangle
+
+    int hits = 0;
+    int misses = 0;
+
+    // Sweep directions in a hemisphere
+    std::cout << std::endl;
+    for (int thetaDeg = -80; thetaDeg <= 80; thetaDeg += 5) {   // pitch
+        for (int phiDeg = 0; phiDeg < 360; phiDeg += 5) {       // yaw
+            float theta = glm::radians((float)thetaDeg);
+            float phi = glm::radians((float)phiDeg);
+
+            // Spherical to Cartesian (unit vector)
+            r.direction = glm::normalize(glm::vec3(
+                cos(theta) * cos(phi),
+                cos(theta) * sin(phi),
+                sin(theta)
+            ));
+
+            float t = triangleIntersectionTest(v0, v1, v2, r,
+                intersectionPoint, normal, baryWeights, notBackface);
+
+            if (t > 0) {
+                hits++;
+                // Sanity check: intersection should be close to z = 0
+                assert(fabs(intersectionPoint.z) < 1e-4);
+                std::cout << "hits ";
+            }
+            else {
+                misses++;
+                std::cout << "miss ";
+            }
+        }
+        std::cout << std::endl;
+    }
+
+    std::cout << "Total rays tested: " << (hits + misses) << "\n";
+    std::cout << "Hits: " << hits << ", Misses: " << misses << "\n";
+
+}
+
+void trianglePositionTest() {
+    Ray r;
+
+    glm::vec3 intersectionPoint, normal, baryWeights;
+    bool notBackface;
+    // Define a triangle lying flat in the XY plane
+    glm::vec3 v0(-1, -1, 0);
+    glm::vec3 v1(1, -1, 0);
+    glm::vec3 v2(0, 1, 0);
+
+    int hits = 0;
+    int misses = 0;
+
+    std::cout << std::endl;
+    for (float thetaDeg = -2; thetaDeg <= 2; thetaDeg += 0.1) {   // pitch
+        for (float phiDeg = -2; phiDeg <= 2; phiDeg += 0.1) {       // yaw
+            float theta = glm::radians((float)thetaDeg);
+            float phi = glm::radians((float)phiDeg);
+
+            // Spherical to Cartesian (unit vector)
+            r.direction = glm::vec3(0.f, 0.f, -1.f);
+            r.origin = glm::vec3(thetaDeg, phiDeg, 1);
+
+            float t = triangleIntersectionTest(v0, v1, v2, r,
+                intersectionPoint, normal, baryWeights, notBackface);
+
+            if (t > 0) {
+                hits++;
+                // Sanity check: intersection should be close to z = 0
+                assert(fabs(intersectionPoint.z) < 1e-4);
+                std::cout << "O ";
+            }
+            else {
+                misses++;
+                std::cout << "X ";
+            }
+        }
+        std::cout << std::endl;
+    }
+
+    std::cout << "Total rays tested: " << (hits + misses) << "\n";
+    std::cout << "Hits: " << hits << ", Misses: " << misses << "\n";
+}
+
+void triangleSpeedTest() {
+
+    Ray r = Ray();
+    r.origin = glm::vec3(0, 0, 10);
+    r.direction = glm::vec3(0, 0, -1);
+
+    glm::vec3 intersectionPoint;
+    glm::vec3 normal, baryWeights;
+    bool notBackface;
+    //run 1 million times.
+    std::chrono::high_resolution_clock::time_point time_start_cpu = std::chrono::high_resolution_clock::now();
+
+
+    for (int i = 0; i < 1000000; ++i) {
+        r.direction = glm::normalize(glm::vec3(static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX)));
+        if (glm::length(r.direction) - 1 > 0.01 || !r.direction[0]) {
+            r.direction = glm::vec3(1, 0, 0);
+        }
+        r.origin = glm::vec3(static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX));
+        float t = triangleIntersectionTest(glm::vec3(static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX)),
+            glm::vec3(static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX)),
+            glm::vec3(static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX), static_cast<float>(rand()) / static_cast<float>(RAND_MAX)),
+            r, intersectionPoint, normal, baryWeights, notBackface);
+    }
+
+    std::string endTimeString = currentTimeString();
+
+    std::chrono::high_resolution_clock::time_point time_end_cpu = std::chrono::high_resolution_clock::now();
+
+
+    std::chrono::duration<double, std::milli> duro = time_end_cpu - time_start_cpu;
+    float prev_elapsed_time_cpu_milliseconds =
+        static_cast<decltype(prev_elapsed_time_cpu_milliseconds)>(duro.count());
+
+    printf("\n");
+    printf("Time Taken: %fms", prev_elapsed_time_cpu_milliseconds);
+    printf("\n");
+
+}
+
+void bboxPositionTest() {
+    Ray r;
+
+    //glm::vec3 intersectionPoint, normal;
+    //bool notBackface;
+
+    int hits = 0;
+    int misses = 0;
+
+    std::cout << std::endl;
+    for (float thetaDeg = -2; thetaDeg <= 2; thetaDeg += 0.1) {   // pitch
+        for (float phiDeg = -2; phiDeg <= 2; phiDeg += 0.1) {       // yaw
+            float theta = glm::radians((float)thetaDeg);
+            float phi = glm::radians((float)phiDeg);
+
+            // Spherical to Cartesian (unit vector)
+            r.direction = glm::vec3(0.f, 0.f, -1.f);
+            r.origin = glm::vec3(thetaDeg, phiDeg, 1);
+
+            float t = bboxIntersectionTest(r, glm::vec3(-2, -2, -1), glm::vec3(-1.5, -1, 1));
+
+            if (t > 0) {
+                hits++;
+                // Sanity check: intersection should be close to z = 0
+                //assert(fabs(intersectionPoint.z) < 1e-4);
+                std::cout << "O ";
+            }
+            else {
+                misses++;
+                std::cout << "X ";
+            }
+        }
+        std::cout << std::endl;
+    }
+
+    std::cout << "Total rays tested: " << (hits + misses) << "\n";
+    std::cout << "Hits: " << hits << ", Misses: " << misses << "\n";
+}
+
+// Will fail if first Geom is not a mesh
+void bvhTraversalTest(Scene* scene) {
+    Ray r = Ray();
+    r.origin = glm::vec3(0, 3, 10);
+    r.direction = glm::vec3(0, 0, -1);
+
+    glm::vec3 intersectionPoint;
+    glm::vec3 normal;
+    glm::vec2 uv;
+    bool outside;
+
+    meshIntersectionTestBVH(scene->geoms[0], r, intersectionPoint, normal, uv, glm::vec3(), glm::vec3(), outside);
+}
+
+// Needs copy of sampleAndResolveSpecularTrans from interactions.cu to run
+void refractTest() {
+    Ray r;
+    r.origin = glm::vec3(0.8f, 4.0, -1.f); // Start inside the sphere
+
+    // Sweep directions in a hemisphere
+    std::cout << std::endl;
+    for (int thetaDeg = -80; thetaDeg <= 80; thetaDeg += 5) {   // pitch
+        for (int phiDeg = 180; phiDeg < 185; phiDeg += 5) {       // yaw
+            float theta = glm::radians((float)thetaDeg);
+            float phi = glm::radians((float)phiDeg);
+
+            // Spherical to Cartesian (unit vector)
+            r.direction = glm::normalize(glm::vec3(
+                cos(theta) * cos(phi),
+                cos(theta) * sin(phi),
+                sin(theta)
+            ));
+            glm::vec3 v1 = glm::refract(r.direction, glm::vec3(1, 0, 0), 1.f / 1.44f);
+
+            //printf("Input: (%.2f, %.2f, %.2f), Output: (%.2f, %.2f, %.2f)\n", r.direction.x, r.direction.y, r.direction.z, v1.x, v1.y, v1.z);
+
+            //printf("backwards\n");
+            //glm::vec3 u = glm::refract(v, glm::vec3(0, 0, 1), 1.44f);
+            //printf("Input: (%.2f, %.2f, %.2f), Output: (%.2f, %.2f, %.2f)\n", r.direction.x, r.direction.y, r.direction.z, u.x, u.y, u.z);
+
+            PathSegment path;
+            path.ray = r;
+            Ray& ray = path.ray;
+            path.remainingBounces = 1;
+
+            
+            glm::vec3 intersect, normal;
+            Material m;
+            bool outside;
+
+            glm::vec3 v = ray.direction;
+
+            assert(scene->geoms[6].type == SPHERE);
+            int t = sphereIntersectionTest(scene->geoms[6], ray, intersect, normal, outside);
+            if (t != -1) {
+
+                //sampleAndResolveSpecularTrans(path, intersect, normal, m);
+                //printf("Input: (%.2f, %.2f, %.2f), Output: (%.2f, %.2f, %.2f)\n", v.x, v.y, v.z, ray.direction.x, ray.direction.y, ray.direction.z);
+                // Entering sphere so -normal
+
+                ray.origin = intersect + normal * 1e-3f * (dot(ray.direction, normal) < 0 ? -1.f : 1.f);
+
+                glm::vec3 newIntersect;
+                t = sphereIntersectionTest(scene->geoms[6], ray, newIntersect, normal, outside);
+                
+                //printf("Normal:  (%.2f, %.2f, %.2f)\n", normal.x, normal.y, normal.z);
+                //printf("Prev iSect: (%.2f, %.2f, %.2f), New iSect: (%.2f, %.2f, %.2f)\n", intersect.x, intersect.y, intersect.z, newIntersect.x, newIntersect.y, newIntersect.z);
+
+                if (t != -1) {
+                    //sampleAndResolveSpecularTrans(path, intersect, normal, m);
+                    //printf("Input: (%.2f, %.2f, %.2f), Second Output: (%.2f, %.2f, %.2f)\n", v.x, v.y, v.z, ray.direction.x, ray.direction.y, ray.direction.z);
+                    
+                    glm::vec3 newNewIntersect;
+                    ray.origin = newIntersect + normal * 1e-3f * (dot(ray.direction, normal) < 0 ? -1.f : 1.f);
+
+                    t = sphereIntersectionTest(scene->geoms[6], ray, newNewIntersect, normal, outside);
+
+                    //printf("Normal:  (%.2f, %.2f, %.2f)\n", normal.x, normal.y, normal.z);
+                    printf("Prev iSect: (%.2f, %.2f, %.2f), Third iSect: (%.2f, %.2f, %.2f)\n", newIntersect.x, newIntersect.y, newIntersect.z, newNewIntersect.x, newNewIntersect.y, newNewIntersect.z);
+
+                
+                
+                }
+                else {
+                    printf("Input: (%.2f, %.2f, %.2f), Output: 0 \n", v.x, v.y, v.z);
+                }
+
+            }
+            else {
+                printf("Input: (%.2f, %.2f, %.2f), Output: 0 \n", v.x, v.y, v.z);
+            }
+
+
+        }
+    }
+}
+//-------------------------------
 //-------------MAIN--------------
 //-------------------------------
 
@@ -342,22 +684,39 @@ int main(int argc, char** argv)
 {
     startTimeString = currentTimeString();
 
+    // Testing Area
+    #if TESTS
+    triangleTest();
+    //triangleAngleTest();
+    //trianglePositionTest();
+    //triangleSpeedTest();
+    //bboxPositionTest();
+    #endif  
+
     if (argc < 2)
     {
-        printf("Usage: %s SCENEFILE.json\n", argv[0]);
+        printf("Usage: %s SCENEFILE.gtlf\n", argv[0]);
         return 1;
     }
 
     const char* sceneFile = argv[1];
+    if (argc < 4) {
+        // Load scene file
+        scene = new Scene(sceneFile);
+    }
+    else {
+        const char* imageFile = argv[2];
+        const char* renderStateJson = argv[3];
+        scene = new Scene(sceneFile, imageFile, renderStateJson);
+    }
 
-    // Load scene file
-    scene = new Scene(sceneFile);
 
     //Create Instance for ImGUIData
     guiData = new GuiDataContainer();
 
     // Set up camera stuff from loaded path tracer settings
-    iteration = 0;
+    iteration = scene->state.currIteration;
+
     renderState = &scene->state;
     Camera& cam = renderState->camera;
     width = cam.resolution.x;
@@ -386,13 +745,84 @@ int main(int argc, char** argv)
     InitImguiData(guiData);
     InitDataContainer(guiData);
 
+    // SCENE GEO TESTS
+#if TESTS
+    //bvhTraversalTest(scene);
+    //refractTest();
+
+#endif
+
+    // Checkpointing
+    if (scene->state.currIteration > 0) {
+        camchanged = false;
+        printf("Iteration loaded: %ui", scene->state.currIteration);
+        pathtraceInit(scene);
+    }
     // GLFW main loop
     mainLoop();
 
     return 0;
 }
 
+
+
 void saveImage()
+{
+    float samples = iteration;
+    // output image file
+    Image img(width, height);
+
+
+
+    std::vector<glm::vec3> output;
+    output.resize(width * height);
+    launchPostProcess(renderState, samples, width, height, output);
+
+
+
+    for (int x = 0; x < width; x++)
+    {
+        for (int y = 0; y < height; y++)
+        {
+            int index = x + (y * width);
+            glm::vec3 pix = output[index];
+            img.setPixel(width - 1 - x, y, glm::vec3(pix) / samples);
+        }
+    }
+
+    std::string filename = renderState->imageName;
+    std::ostringstream ss;
+    ss << filename << "." << startTimeString << "." << samples << "samp";
+    filename = ss.str();
+
+    // CHECKITOUT
+    img.savePNG(filename);
+    //img.saveHDR(filename);  // Save a Radiance HDR file
+}
+
+inline void to_json(nlohmann::json& j, const Camera& c) {
+    j = nlohmann::json{
+        { "resolution",    { c.resolution.x, c.resolution.y } },
+        { "position",      { c.position.x, c.position.y, c.position.z } },
+        { "lookAt",        { c.lookAt.x, c.lookAt.y, c.lookAt.z } },
+        { "view",          { c.view.x, c.view.y, c.view.z } },
+        { "up",            { c.up.x, c.up.y, c.up.z } },
+        { "right",         { c.right.x, c.right.y, c.right.z } },
+        { "fov",           { c.fov.x, c.fov.y } },
+        { "pixelLength",   { c.pixelLength.x, c.pixelLength.y } }
+    };
+}
+
+inline void to_json(nlohmann::json& j, const RenderState& r) {
+    j = nlohmann::json{
+        { "camera",      r.camera },
+        { "iterations",  r.iterations },
+        { "currIteration",  r.currIteration },
+        { "traceDepth",  r.traceDepth },
+        { "imageName",   r.imageName }
+    };
+}
+void saveImageCheckpoint()
 {
     float samples = iteration;
     // output image file
@@ -414,8 +844,21 @@ void saveImage()
     filename = ss.str();
 
     // CHECKITOUT
-    img.savePNG(filename);
-    //img.saveHDR(filename);  // Save a Radiance HDR file
+    //img.savePNG(filename);
+    img.saveHDR(filename);
+
+    ss << ".json";
+    filename = ss.str();
+    nlohmann::json j = scene->state;
+
+    std::ofstream file(filename);
+    if (!file) {
+        throw std::runtime_error("Failed to open file for writing: " + filename);
+    }
+
+    file << j.dump(4); // pretty print with indent of 4 spaces
+    std::cout << "Saved " + filename + "." << std::endl;
+
 }
 
 void runCuda()
@@ -423,6 +866,7 @@ void runCuda()
     if (camchanged)
     {
         iteration = 0;
+        renderState->currIteration = 0;
         Camera& cam = renderState->camera;
         cameraPosition.x = zoom * sin(phi) * sin(theta);
         cameraPosition.y = zoom * cos(theta);
@@ -446,13 +890,14 @@ void runCuda()
 
     if (iteration == 0)
     {
-        pathtraceFree();
+        pathtraceFree(scene);
         pathtraceInit(scene);
     }
 
     if (iteration < renderState->iterations)
     {
         uchar4* pbo_dptr = NULL;
+        scene->state.currIteration = iteration;
         iteration++;
         cudaGLMapBufferObject((void**)&pbo_dptr, pbo);
 
@@ -466,7 +911,7 @@ void runCuda()
     else
     {
         saveImage();
-        pathtraceFree();
+        pathtraceFree(scene);
         cudaDeviceReset();
         exit(EXIT_SUCCESS);
     }
@@ -488,6 +933,9 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 break;
             case GLFW_KEY_S:
                 saveImage();
+                break;
+            case GLFW_KEY_C:
+                saveImageCheckpoint();
                 break;
             case GLFW_KEY_SPACE:
                 camchanged = true;
