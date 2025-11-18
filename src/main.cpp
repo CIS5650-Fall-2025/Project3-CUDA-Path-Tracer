@@ -1,553 +1,318 @@
-#include "glslUtility.hpp"
-#include "image.h"
-#include "pathtrace.h"
-#include "scene.h"
-#include "sceneStructs.h"
-#include "utilities.h"
-
-#include <glm/glm.hpp>
-#include <glm/gtx/transform.hpp>
-
-#include <GL/glew.h>
-#include <GLFW/glfw3.h>
 #include "ImGui/imgui.h"
 #include "ImGui/imgui_impl_glfw.h"
 #include "ImGui/imgui_impl_opengl3.h"
+#include "glslUtility.hpp"
+#include "gui_data.hpp"
+#include "image.hpp"
+#include "path_segment.hpp"
+#include "path_tracer.hpp"
+#include "render_context.hpp"
+#include "scene.hpp"
+#include "utilities.cuh"
+#include "window.hpp"
 
-#include <cuda_runtime.h>
 #include <cuda_gl_interop.h>
+#include <cuda_runtime.h>
 
+#include <GL/glew.h>
+#include <GLFW/glfw3.h>
+#include <glm/glm.hpp>
+#include <tiny_gltf.h>
+
+#include <array>
 #include <cstdlib>
-#include <cstring>
+#include <format>
 #include <iostream>
-#include <fstream>
+#include <memory>
+#include <numbers>
 #include <sstream>
 #include <string>
 
-static std::string startTimeString;
-
-// For camera controls
-static bool leftMousePressed = false;
-static bool rightMousePressed = false;
-static bool middleMousePressed = false;
-static double lastX;
-static double lastY;
-
-static bool camchanged = true;
-static float dtheta = 0, dphi = 0;
-static glm::vec3 cammove;
-
-float zoom, theta, phi;
-glm::vec3 cameraPosition;
-glm::vec3 ogLookAt; // for recentering the camera
-
-Scene* scene;
-GuiDataContainer* guiData;
-RenderState* renderState;
-int iteration;
-
-int width;
-int height;
-
-GLuint positionLocation = 0;
-GLuint texcoordsLocation = 1;
-GLuint pbo;
-GLuint displayImage;
-
-GLFWwindow* window;
-GuiDataContainer* imguiData = NULL;
-ImGuiIO* io = nullptr;
-bool mouseOverImGuiWinow = false;
-
-// Forward declarations for window loop and interactivity
-void runCuda();
-void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
-void mousePositionCallback(GLFWwindow* window, double xpos, double ypos);
-void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
-
-std::string currentTimeString()
-{
-    time_t now;
-    time(&now);
-    char buf[sizeof "0000-00-00_00-00-00z"];
-    strftime(buf, sizeof buf, "%Y-%m-%d_%H-%M-%Sz", gmtime(&now));
-    return std::string(buf);
+void initialize_textures(RenderContext* ctx, int width, int height) {
+  glGenTextures(1, &ctx->display_image);
+  glBindTexture(GL_TEXTURE_2D, ctx->display_image);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
 }
 
-//-------------------------------
-//----------SETUP STUFF----------
-//-------------------------------
+void initialize_vao(void) {
+  GLfloat vertices[] = {-1.0f, -1.0f, 1.0f, -1.0f, 1.0f, 1.0f, -1.0f, 1.0f};
+  GLfloat uv[] = {1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+  GLushort indices[] = {0, 1, 3, 3, 1, 2};
 
-void initTextures()
-{
-    glGenTextures(1, &displayImage);
-    glBindTexture(GL_TEXTURE_2D, displayImage);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
+  GLuint vertex_buffer_obj_id[3];
+  glGenBuffers(3, vertex_buffer_obj_id);
+
+  GLuint position_location = 0;
+  glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer_obj_id[0]);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+  glVertexAttribPointer((GLuint)position_location, 2, GL_FLOAT, GL_FALSE, 0, 0);
+  glEnableVertexAttribArray(position_location);
+
+  GLuint uv_location = 1;
+  glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer_obj_id[1]);
+  glBufferData(GL_ARRAY_BUFFER, sizeof(uv), uv, GL_STATIC_DRAW);
+  glVertexAttribPointer((GLuint)uv_location, 2, GL_FLOAT, GL_FALSE, 0, 0);
+  glEnableVertexAttribArray(uv_location);
+
+  glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vertex_buffer_obj_id[2]);
+  glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
 }
 
-void initVAO(void)
-{
-    GLfloat vertices[] = {
-        -1.0f, -1.0f,
-        1.0f, -1.0f,
-        1.0f,  1.0f,
-        -1.0f,  1.0f,
-    };
+GLuint initialize_shader() {
+  const char* attribLocations[] = {"Position", "Texcoords"};
+  GLuint program = glslUtility::createDefaultProgram(attribLocations, 2);
+  GLint location;
 
-    GLfloat texcoords[] = {
-        1.0f, 1.0f,
-        0.0f, 1.0f,
-        0.0f, 0.0f,
-        1.0f, 0.0f
-    };
+  if ((location = glGetUniformLocation(program, "u_image")) != -1) {
+    glUniform1i(location, 0);
+  }
 
-    GLushort indices[] = { 0, 1, 3, 3, 1, 2 };
-
-    GLuint vertexBufferObjID[3];
-    glGenBuffers(3, vertexBufferObjID);
-
-    glBindBuffer(GL_ARRAY_BUFFER, vertexBufferObjID[0]);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    glVertexAttribPointer((GLuint)positionLocation, 2, GL_FLOAT, GL_FALSE, 0, 0);
-    glEnableVertexAttribArray(positionLocation);
-
-    glBindBuffer(GL_ARRAY_BUFFER, vertexBufferObjID[1]);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(texcoords), texcoords, GL_STATIC_DRAW);
-    glVertexAttribPointer((GLuint)texcoordsLocation, 2, GL_FLOAT, GL_FALSE, 0, 0);
-    glEnableVertexAttribArray(texcoordsLocation);
-
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, vertexBufferObjID[2]);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(indices), indices, GL_STATIC_DRAW);
+  return program;
 }
 
-GLuint initShader()
-{
-    const char* attribLocations[] = { "Position", "Texcoords" };
-    GLuint program = glslUtility::createDefaultProgram(attribLocations, 2);
-    GLint location;
+void initialize_pbo(RenderContext* ctx, int num_pixels) {
+  // Set up vertex data parameter
+  int num_values = num_pixels * 4;
+  int size_tex_data = sizeof(GLubyte) * num_values;
 
-    //glUseProgram(program);
-    if ((location = glGetUniformLocation(program, "u_image")) != -1)
-    {
-        glUniform1i(location, 0);
-    }
+  // Generate a buffer ID called a PBO (Pixel Buffer Object)
+  glGenBuffers(1, &ctx->pbo);
 
-    return program;
+  // Make this the current UNPACK buffer (OpenGL is state-based)
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, ctx->pbo);
+
+  // Allocate data for the buffer. 4-channel 8-bit image
+  glBufferData(GL_PIXEL_UNPACK_BUFFER, size_tex_data, NULL, GL_DYNAMIC_COPY);
+  cudaGLRegisterBufferObject(ctx->pbo);
 }
 
-void deletePBO(GLuint* pbo)
-{
-    if (pbo)
-    {
-        // unregister this buffer object with CUDA
-        cudaGLUnregisterBufferObject(*pbo);
+/// Initialize CUDA, OpenGL, and GUI components.
+bool initialize_components(RenderContext* ctx, GLFWwindow* window) {
+  // Set up GL context
+  glewExperimental = GL_TRUE;
 
-        glBindBuffer(GL_ARRAY_BUFFER, *pbo);
-        glDeleteBuffers(1, pbo);
+  if (glewInit() != GLEW_OK) {
+    std::cerr << "[GLEW] Failed to initialize" << std::endl;
+    return false;
+  }
 
-        *pbo = (GLuint)NULL;
-    }
+  std::cout << std::format("[Info] OpenGL version: {}\n",
+                           reinterpret_cast<const char*>(glGetString(GL_VERSION)));
+
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  ImGui::StyleColorsDark();
+  ImGui_ImplGlfw_InitForOpenGL(window, true);
+  ImGui_ImplOpenGL3_Init("#version 120");
+
+  int width = ctx->get_width();
+  int height = ctx->get_height();
+
+  initialize_vao();
+  initialize_textures(ctx, width, height);
+  initialize_pbo(ctx, width * height);
+
+  glUseProgram(initialize_shader());
+  glActiveTexture(GL_TEXTURE0);
+
+  return true;
 }
 
-void deleteTexture(GLuint* tex)
-{
-    glDeleteTextures(1, tex);
-    *tex = (GLuint)NULL;
+void free_components(RenderContext* ctx) {
+  ImGui_ImplOpenGL3_Shutdown();
+  ImGui_ImplGlfw_Shutdown();
+  ImGui::DestroyContext();
+
+  if (ctx->pbo) {
+    // Unregister this buffer object with CUDA
+    cudaGLUnregisterBufferObject(ctx->pbo);
+
+    glBindBuffer(GL_ARRAY_BUFFER, ctx->pbo);
+    glDeleteBuffers(1, &ctx->pbo);
+
+    ctx->pbo = 0;
+  }
+
+  if (ctx->display_image) {
+    glDeleteTextures(1, &ctx->display_image);
+    ctx->display_image = 0;
+  }
 }
 
-void cleanupCuda()
-{
-    if (pbo)
-    {
-        deletePBO(&pbo);
-    }
-    if (displayImage)
-    {
-        deleteTexture(&displayImage);
-    }
-}
+void render_gui(GuiData* gui_data) {
+  ImGui_ImplOpenGL3_NewFrame();
+  ImGui_ImplGlfw_NewFrame();
+  ImGui::NewFrame();
 
-void initCuda()
-{
-    cudaGLSetGLDevice(0);
+  ImGui::Begin("Info & Configuration");
+  {
+    Settings* settings = gui_data->settings;
+    ImGui::Text("Scene: \"%s\"", settings->scene_name.c_str());
+    ImGui::Text("Max iterations: %d", settings->max_iterations);
+    ImGui::Text("Max depth: %d", settings->max_depth);
+    ImGui::Text("Built BVH: %s", settings->built_bvh ? "Yes" : "No");
 
-    // Clean up on program exit
-    atexit(cleanupCuda);
-}
+    float fps = ImGui::GetIO().Framerate;
+    ImGui::Text("FPS: %.2f (%.2f ms)", fps, 1000.0f / fps);
 
-void initPBO()
-{
-    // set up vertex data parameter
-    int num_texels = width * height;
-    int num_values = num_texels * 4;
-    int size_tex_data = sizeof(GLubyte) * num_values;
+    ImGui::Spacing();
+    ImGui::Spacing();
+    ImGui::Spacing();
 
-    // Generate a buffer ID called a PBO (Pixel Buffer Object)
-    glGenBuffers(1, &pbo);
+    if (ImGui::BeginTabBar("Configuration")) {
+      if (ImGui::BeginTabItem("Performance")) {
+        ImGui::Checkbox("Sort paths by material", &gui_data->sort_paths_by_material);
+        ImGui::Checkbox("AABB intersection culling", &gui_data->bbox_isect_culling);
 
-    // Make this the current UNPACK buffer (OpenGL is state-based)
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
-
-    // Allocate data for the buffer. 4-channel 8-bit image
-    glBufferData(GL_PIXEL_UNPACK_BUFFER, size_tex_data, NULL, GL_DYNAMIC_COPY);
-    cudaGLRegisterBufferObject(pbo);
-}
-
-void errorCallback(int error, const char* description)
-{
-    fprintf(stderr, "%s\n", description);
-}
-
-bool init()
-{
-    glfwSetErrorCallback(errorCallback);
-
-    if (!glfwInit())
-    {
-        exit(EXIT_FAILURE);
-    }
-
-    window = glfwCreateWindow(width, height, "CIS 565 Path Tracer", NULL, NULL);
-    if (!window)
-    {
-        glfwTerminate();
-        return false;
-    }
-    glfwMakeContextCurrent(window);
-    glfwSetKeyCallback(window, keyCallback);
-    glfwSetCursorPosCallback(window, mousePositionCallback);
-    glfwSetMouseButtonCallback(window, mouseButtonCallback);
-
-    // Set up GL context
-    glewExperimental = GL_TRUE;
-    if (glewInit() != GLEW_OK)
-    {
-        return false;
-    }
-    printf("Opengl Version:%s\n", glGetString(GL_VERSION));
-    //Set up ImGui
-
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    io = &ImGui::GetIO(); (void)io;
-    ImGui::StyleColorsLight();
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 120");
-
-    // Initialize other stuff
-    initVAO();
-    initTextures();
-    initCuda();
-    initPBO();
-    GLuint passthroughProgram = initShader();
-
-    glUseProgram(passthroughProgram);
-    glActiveTexture(GL_TEXTURE0);
-
-    return true;
-}
-
-void InitImguiData(GuiDataContainer* guiData)
-{
-    imguiData = guiData;
-}
-
-
-// LOOK: Un-Comment to check ImGui Usage
-void RenderImGui()
-{
-    mouseOverImGuiWinow = io->WantCaptureMouse;
-
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
-    ImGui::NewFrame();
-
-    bool show_demo_window = true;
-    bool show_another_window = false;
-    ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
-    static float f = 0.0f;
-    static int counter = 0;
-
-    ImGui::Begin("Path Tracer Analytics");                  // Create a window called "Hello, world!" and append into it.
-    
-    // LOOK: Un-Comment to check the output window and usage
-    //ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
-    //ImGui::Checkbox("Demo Window", &show_demo_window);      // Edit bools storing our window open/close state
-    //ImGui::Checkbox("Another Window", &show_another_window);
-
-    //ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
-    //ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
-
-    //if (ImGui::Button("Button"))                            // Buttons return true when clicked (most widgets return true when edited/activated)
-    //    counter++;
-    //ImGui::SameLine();
-    //ImGui::Text("counter = %d", counter);
-    ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
-    ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
-    ImGui::End();
-
-
-    ImGui::Render();
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-
-}
-
-bool MouseOverImGuiWindow()
-{
-    return mouseOverImGuiWinow;
-}
-
-void mainLoop()
-{
-    while (!glfwWindowShouldClose(window))
-    {
-        glfwPollEvents();
-
-        runCuda();
-
-        std::string title = "CIS565 Path Tracer | " + utilityCore::convertIntToString(iteration) + " Iterations";
-        glfwSetWindowTitle(window, title.c_str());
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
-        glBindTexture(GL_TEXTURE_2D, displayImage);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glClear(GL_COLOR_BUFFER_BIT);
-
-        // Binding GL_PIXEL_UNPACK_BUFFER back to default
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-
-        // VAO, shader program, and texture already bound
-        glDrawElements(GL_TRIANGLES, 6,  GL_UNSIGNED_SHORT, 0);
-
-        // Render ImGui Stuff
-        RenderImGui();
-
-        glfwSwapBuffers(window);
-    }
-
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
-
-    glfwDestroyWindow(window);
-    glfwTerminate();
-}
-
-//-------------------------------
-//-------------MAIN--------------
-//-------------------------------
-
-int main(int argc, char** argv)
-{
-    startTimeString = currentTimeString();
-
-    if (argc < 2)
-    {
-        printf("Usage: %s SCENEFILE.json\n", argv[0]);
-        return 1;
-    }
-
-    const char* sceneFile = argv[1];
-
-    // Load scene file
-    scene = new Scene(sceneFile);
-
-    //Create Instance for ImGUIData
-    guiData = new GuiDataContainer();
-
-    // Set up camera stuff from loaded path tracer settings
-    iteration = 0;
-    renderState = &scene->state;
-    Camera& cam = renderState->camera;
-    width = cam.resolution.x;
-    height = cam.resolution.y;
-
-    glm::vec3 view = cam.view;
-    glm::vec3 up = cam.up;
-    glm::vec3 right = glm::cross(view, up);
-    up = glm::cross(right, view);
-
-    cameraPosition = cam.position;
-
-    // compute phi (horizontal) and theta (vertical) relative 3D axis
-    // so, (0 0 1) is forward, (0 1 0) is up
-    glm::vec3 viewXZ = glm::vec3(view.x, 0.0f, view.z);
-    glm::vec3 viewZY = glm::vec3(0.0f, view.y, view.z);
-    phi = glm::acos(glm::dot(glm::normalize(viewXZ), glm::vec3(0, 0, -1)));
-    theta = glm::acos(glm::dot(glm::normalize(viewZY), glm::vec3(0, 1, 0)));
-    ogLookAt = cam.lookAt;
-    zoom = glm::length(cam.position - ogLookAt);
-
-    // Initialize CUDA and GL components
-    init();
-
-    // Initialize ImGui Data
-    InitImguiData(guiData);
-    InitDataContainer(guiData);
-
-    // GLFW main loop
-    mainLoop();
-
-    return 0;
-}
-
-void saveImage()
-{
-    float samples = iteration;
-    // output image file
-    Image img(width, height);
-
-    for (int x = 0; x < width; x++)
-    {
-        for (int y = 0; y < height; y++)
-        {
-            int index = x + (y * width);
-            glm::vec3 pix = renderState->image[index];
-            img.setPixel(width - 1 - x, y, glm::vec3(pix) / samples);
+        if (settings->built_bvh) {
+          ImGui::Checkbox("BVH intersection culling", &gui_data->bvh_isect_culling);
         }
-    }
 
-    std::string filename = renderState->imageName;
-    std::ostringstream ss;
-    ss << filename << "." << startTimeString << "." << samples << "samp";
-    filename = ss.str();
+        ImGui::Spacing();
+        ImGui::Spacing();
 
-    // CHECKITOUT
-    img.savePNG(filename);
-    //img.saveHDR(filename);  // Save a Radiance HDR file
-}
-
-void runCuda()
-{
-    if (camchanged)
-    {
-        iteration = 0;
-        Camera& cam = renderState->camera;
-        cameraPosition.x = zoom * sin(phi) * sin(theta);
-        cameraPosition.y = zoom * cos(theta);
-        cameraPosition.z = zoom * cos(phi) * sin(theta);
-
-        cam.view = -glm::normalize(cameraPosition);
-        glm::vec3 v = cam.view;
-        glm::vec3 u = glm::vec3(0, 1, 0);//glm::normalize(cam.up);
-        glm::vec3 r = glm::cross(v, u);
-        cam.up = glm::cross(r, v);
-        cam.right = r;
-
-        cam.position = cameraPosition;
-        cameraPosition += cam.lookAt;
-        cam.position = cameraPosition;
-        camchanged = false;
-    }
-
-    // Map OpenGL buffer object for writing from CUDA on a single GPU
-    // No data is moved (Win & Linux). When mapped to CUDA, OpenGL should not use this buffer
-
-    if (iteration == 0)
-    {
-        pathtraceFree();
-        pathtraceInit(scene);
-    }
-
-    if (iteration < renderState->iterations)
-    {
-        uchar4* pbo_dptr = NULL;
-        iteration++;
-        cudaGLMapBufferObject((void**)&pbo_dptr, pbo);
-
-        // execute the kernel
-        int frame = 0;
-        pathtrace(pbo_dptr, frame, iteration);
-
-        // unmap buffer object
-        cudaGLUnmapBufferObject(pbo);
-    }
-    else
-    {
-        saveImage();
-        pathtraceFree();
-        cudaDeviceReset();
-        exit(EXIT_SUCCESS);
-    }
-}
-
-//-------------------------------
-//------INTERACTIVITY SETUP------
-//-------------------------------
-
-void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods)
-{
-    if (action == GLFW_PRESS)
-    {
-        switch (key)
         {
-            case GLFW_KEY_ESCAPE:
-                saveImage();
-                glfwSetWindowShouldClose(window, GL_TRUE);
-                break;
-            case GLFW_KEY_S:
-                saveImage();
-                break;
-            case GLFW_KEY_SPACE:
-                camchanged = true;
-                renderState = &scene->state;
-                Camera& cam = renderState->camera;
-                cam.lookAt = ogLookAt;
-                break;
+          ImGui::Text("Discard paths that:");
+          ImGui::Spacing();
+          ImGui::Checkbox("Traveled out of bounds", &gui_data->discard_oob_paths);
+          ImGui::Checkbox("Intersected with a light", &gui_data->discard_light_isect_paths);
         }
+
+        ImGui::EndTabItem();
+      }
+
+      if (ImGui::BeginTabItem("Visual")) {
+        ImGui::Checkbox("Apply tone mapping", &gui_data->apply_tone_mapping);
+        ImGui::EndTabItem();
+      }
+
+      if (ImGui::BeginTabItem("Camera")) {
+        ImGui::Checkbox("Perform stochastic sampling", &gui_data->camera.stochastic_sampling);
+
+        ImGui::Checkbox("Enable depth of field", &gui_data->camera.depth_of_field);
+        {
+          const bool enabled = gui_data->camera.depth_of_field;
+          if (!enabled) ImGui::BeginDisabled();
+          ImGui::PushItemWidth(150.f);
+          ImGui::SliderFloat("Lens radius", &gui_data->camera.lens_radius, 0.f, 10.f);
+          ImGui::SliderFloat("Focal distance", &gui_data->camera.focal_distance, 0.f, 50.f);
+          ImGui::PopItemWidth();
+          if (!enabled) ImGui::EndDisabled();
+        }
+
+        ImGui::EndTabItem();
+      }
     }
+
+    ImGui::EndTabBar();
+  }
+  ImGui::End();
+
+  ImGui::Render();
+  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
-void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
-{
-    if (MouseOverImGuiWindow())
-    {
-        return;
+void loop(RenderContext* ctx, GLFWwindow* window) {
+  std::array<char, 10> iter_str;
+  GuiData* gui_data = ctx->get_gui_data();
+  PathTracer path_tracer(ctx);
+
+  float prev_zoom = -1.f, prev_theta = -1.f, prev_phi = -1.f;
+  Camera prev_camera = ctx->scene.camera;
+  GuiData prev_gui_data = *gui_data;
+
+  int width = ctx->get_width();
+  int height = ctx->get_height();
+
+  float sum = 0.0;
+
+  while (!glfwWindowShouldClose(window)) {
+    glfwPollEvents();
+
+    if (prev_camera != ctx->scene.camera || prev_zoom != ctx->zoom || prev_theta != ctx->theta ||
+        prev_phi != ctx->phi) {
+      ctx->curr_iteration = 0;
+      ctx->scene.camera.update(ctx->zoom, ctx->theta, ctx->phi);
+
+      prev_zoom = ctx->zoom;
+      prev_theta = ctx->theta;
+      prev_phi = ctx->phi;
+      prev_camera = ctx->scene.camera;
     }
 
-    leftMousePressed = (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS);
-    rightMousePressed = (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS);
-    middleMousePressed = (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS);
+    if (prev_gui_data != *gui_data) ctx->curr_iteration = 0;
+
+    if (ctx->curr_iteration == 0) {
+      path_tracer.free();
+      path_tracer.initialize();
+    }
+
+    if (ctx->curr_iteration < ctx->settings.max_iterations) {
+      uchar4* pbo_dptr = nullptr;
+      ctx->curr_iteration += 1;
+
+      // Map OpenGL buffer object for writing from CUDA on a single GPU.
+      // No data is moved (Win & Linux). When mapped to CUDA, OpenGL should not use this buffer
+      cudaGLMapBufferObject(reinterpret_cast<void**>(&pbo_dptr), ctx->pbo);
+
+      path_tracer.run_iteration(pbo_dptr, ctx->curr_iteration);
+
+      // Unmap buffer object
+      cudaGLUnmapBufferObject(ctx->pbo);
+    } else {
+      std::cout << std::format("[Info] Average FPS: {}\n",
+                               sum / gui_data->settings->max_iterations);
+      ctx->save_image();
+      path_tracer.free();
+      cudaDeviceReset();
+
+      return;
+    }
+
+    std::string title =
+        std::format("CIS 5650 CUDA Path Tracer | {} iterations", ctx->curr_iteration);
+    glfwSetWindowTitle(window, title.c_str());
+
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, ctx->pbo);
+    glBindTexture(GL_TEXTURE_2D, ctx->display_image);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    // Binding GL_PIXEL_UNPACK_BUFFER back to default
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+
+    // VAO, shader program, and texture already bound
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
+
+    prev_gui_data = *gui_data;
+    ctx->input.mouse_over_gui = ImGui::GetIO().WantCaptureMouse;
+    render_gui(gui_data);
+
+    sum += ImGui::GetIO().Framerate;
+
+    glfwSwapBuffers(window);
+  }
 }
 
-void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
-{
-    if (xpos == lastX || ypos == lastY)
-    {
-        return; // otherwise, clicking back into window causes re-start
-    }
+int main(int argc, char* argv[]) {
+  if (argc < 2) {
+    std::cerr << std::format("Usage: {} <scene_file.json>", argv[0]) << std::endl;
+    return EXIT_FAILURE;
+  }
 
-    if (leftMousePressed)
-    {
-        // compute new camera parameters
-        phi -= (xpos - lastX) / width;
-        theta -= (ypos - lastY) / height;
-        theta = std::fmax(0.001f, std::fmin(theta, PI));
-        camchanged = true;
-    }
-    else if (rightMousePressed)
-    {
-        zoom += (ypos - lastY) / height;
-        zoom = std::fmax(0.1f, zoom);
-        camchanged = true;
-    }
-    else if (middleMousePressed)
-    {
-        renderState = &scene->state;
-        Camera& cam = renderState->camera;
-        glm::vec3 forward = cam.view;
-        forward.y = 0.0f;
-        forward = glm::normalize(forward);
-        glm::vec3 right = cam.right;
-        right.y = 0.0f;
-        right = glm::normalize(right);
+  std::unique_ptr ctx = std::make_unique<RenderContext>();
 
-        cam.lookAt -= (float)(xpos - lastX) * right * 0.01f;
-        cam.lookAt += (float)(ypos - lastY) * forward * 0.01f;
-        camchanged = true;
-    }
+  if (!ctx->try_open_scene(argv[1])) return EXIT_FAILURE;
 
-    lastX = xpos;
-    lastY = ypos;
+  Window window(ctx.get());
+
+  if (!window.try_init()) return EXIT_FAILURE;
+  if (!initialize_components(ctx.get(), window.get())) return EXIT_FAILURE;
+
+  loop(ctx.get(), window.get());
+  free_components(ctx.get());
+
+  return EXIT_SUCCESS;
 }
