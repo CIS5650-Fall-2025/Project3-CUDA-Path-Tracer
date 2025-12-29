@@ -15,6 +15,19 @@ enum GeomType
     CUBE
 };
 
+struct Vertex {
+    float3 position;
+    float3 normal;
+    float2 texcoord;
+};
+
+struct Triangle {
+    Vertex v1;
+    Vertex v2;
+    Vertex v3;
+    int materialId;
+};
+
 struct Ray
 {
     glm::vec3 origin;
@@ -24,7 +37,7 @@ struct Ray
 struct Geom
 {
     enum GeomType type;
-    int materialid;
+    int materialId;
     glm::vec3 translation;
     glm::vec3 rotation;
     glm::vec3 scale;
@@ -36,15 +49,12 @@ struct Geom
 struct Material
 {
     glm::vec3 color;
-    struct
-    {
-        float exponent;
-        glm::vec3 color;
-    } specular;
+    glm::vec3 specular;
     float hasReflective;
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+    float roughness;
 };
 
 struct Camera
@@ -57,6 +67,11 @@ struct Camera
     glm::vec3 right;
     glm::vec2 fov;
     glm::vec2 pixelLength;
+
+    // aperture radius
+    float aperture = 0.1f;
+    // distance at which objects are perfectly in focus
+    float focalDistance = 10.0f;
 };
 
 struct RenderState
