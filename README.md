@@ -7,10 +7,9 @@ CUDA Path Tracer
   * [LinkedIn](https://www.linkedin.com/in/marcushedlund/)
 * Tested on: Windows 11, Intel Core Ultra 9 185H @ 2.5 GHz 16GB, NVIDIA GeForce RTX 4070 Laptop GPU 8GB (Personal Computer)
 
-|![glassDragonImage](img/DragonAttenCropped.png)|
+|![Watch gltf render](img/watch.png)|
 |:--:|
-|*Glass Dragon Render. Model from KhronosGroup gltf models.*|
-
+|*Watch Render. Model from KhronosGroup gltf models.*|
 # Overview
 
 In this project I build a CUDA-accelerated path tracer that simulates physically based lighting by tracing many stochastic light paths through a scene. It supports diffuse, reflective, and refractive materials, textured glTF meshes, and anti-aliasing, while accelerating runtime with path segment sorting, stream compaction, Russian roulette, and an octree for fast ray–scene queries.
@@ -84,9 +83,9 @@ I additionally implement texture mapping where we can assign uv coordinates to e
 ### Arbitrary GLTF File Mesh Loading
 I implemented the ability to load triangle meshes, materials and textures from gltf files with the help of the [tinygltf](https://github.com/syoyo/tinygltf/) library. Mesh data such as positions, UVs, and indices are parsed once on the CPU and converted into geom structures that each store one triangle from the mesh along with material and texture hooks and are passed to the GPU. This lets me render more complex real world objects with proper UVs and materials instead of just base sphere and box primitives so I can make my scenes look cooler and test a wider variety of rendering techniques.
 
-|![Watch gltf render](img/watch.png)|
+|![glassDragonImage](img/DragonAttenCropped.png)|
 |:--:|
-|*Watch from gltf file render*|
+|*Glass Dragon Render. Model from KhronosGroup gltf models.*|
 
 ## Performance Improvements
 ### Russian Roulette Path Termination
