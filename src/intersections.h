@@ -1,10 +1,10 @@
 #pragma once
 
 #include "sceneStructs.h"
+#include "bvh.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtx/intersect.hpp>
-
 
 /**
  * Handy-dandy hash function that provides seeds for random number generation.
@@ -38,36 +38,38 @@ __host__ __device__ inline glm::vec3 multiplyMV(glm::mat4 m, glm::vec4 v)
     return glm::vec3(m * v);
 }
 
-// CHECKITOUT
-/**
- * Test intersection between a ray and a transformed cube. Untransformed,
- * the cube ranges from -0.5 to 0.5 in each axis and is centered at the origin.
- *
- * @param intersectionPoint  Output parameter for point of intersection.
- * @param normal             Output parameter for surface normal.
- * @param outside            Output param for whether the ray came from outside.
- * @return                   Ray parameter `t` value. -1 if no intersection.
- */
-__host__ __device__ float boxIntersectionTest(
-    Geom box,
-    Ray r,
-    glm::vec3& intersectionPoint,
-    glm::vec3& normal,
-    bool& outside);
+enum PTCullingOptions {
+    CULLNONE,
+    CULLFRONT,
+    CULLBACK
+};
 
-// CHECKITOUT
-/**
- * Test intersection between a ray and a transformed sphere. Untransformed,
- * the sphere always has radius 0.5 and is centered at the origin.
- *
- * @param intersectionPoint  Output parameter for point of intersection.
- * @param normal             Output parameter for surface normal.
- * @param outside            Output param for whether the ray came from outside.
- * @return                   Ray parameter `t` value. -1 if no intersection.
- */
-__host__ __device__ float sphereIntersectionTest(
-    Geom sphere,
-    Ray r,
-    glm::vec3& intersectionPoint,
-    glm::vec3& normal,
-    bool& outside);
+__host__ __device__ bool getClosestHit(
+    const Ray& r,
+    char curSchannel,
+    int depth,
+    LinearBVHNode* bvhNodes,
+    Geom* geoms,
+    int geoms_size,
+    LightGeom* lightgeoms,
+    int lightgeoms_size,
+    glm::vec3* vertexPos,
+    glm::vec3* vertexNor,
+    glm::vec4* vertexUV,
+    char* vertexSchannel,
+    Material* materials,
+    ShadeableIntersection& intersection,
+    float normalOffset = 0.f,
+    PTCullingOptions culling = PTCullingOptions::CULLNONE);
+
+__host__ __device__ bool getAnyHit(
+    const Ray& r,
+    char curSchannel,
+    LinearBVHNode* bvhNodes,
+    Geom* geoms,
+    int geoms_size,
+    LightGeom* lightgeoms,
+    int lightgeoms_size,
+    glm::vec3* vertexPos,
+    char* vertexSchannel,
+    float maxt);

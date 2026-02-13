@@ -1,0 +1,37 @@
+{
+    "Materials": {},
+    "Camera": {
+        "RES": [3840, 2160],
+        "FOVY": 70.0,
+        "ITERATIONS": 5000,
+        "DEPTH": 20,
+        "FILE": "FlowerOcean",
+        "EYE": [28.0, 5.2, 42.6],
+        "LOOKAT": [0.0, 5.0, 0.0],
+        "UP": [0.0, 1.0, 0.0],
+        "FOCALDISTANCE": 15.357,
+        "LENRADIUS": 0.016
+    },
+    "EnvMap": {
+        "PATH": "./FlowerOcean.hdr"
+    },
+    "Lights": [],
+    "Objects": [
+        {
+            "TYPE": "gltf",
+            "PATH": "./Flower_Castorice_Full.glb",
+            "OVERRIDE_CAMERA": true,
+            "LOAD_LIGHT": true
+        }
+    ],
+    "Postprocess": {
+        "VIEWTRANSFORM": "ACES",
+        "EXPOSURE": -0.05,
+        "TEMPERATURE": 0.2,
+        "TINT": -0.4,
+        "SATURATION": 0.05,
+        "VIBRANCE": 0.15,
+        "CONTRAST": 0.02,
+        "CONTRAST_PIVOT": 0.4
+    }
+}

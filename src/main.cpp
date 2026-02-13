@@ -30,10 +30,13 @@ static std::string startTimeString;
 static bool leftMousePressed = false;
 static bool rightMousePressed = false;
 static bool middleMousePressed = false;
+static bool ctrlPressed = false;
+static bool shiftPressed = false;
 static double lastX;
 static double lastY;
 
 static bool camchanged = true;
+static bool focuschanged = false;
 static float dtheta = 0, dphi = 0;
 static glm::vec3 cammove;
 
@@ -326,6 +329,9 @@ void mainLoop()
         glfwSwapBuffers(window);
     }
 
+    pathtraceFree();
+    cudaDeviceReset();
+
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
@@ -372,10 +378,10 @@ int main(int argc, char** argv)
 
     // compute phi (horizontal) and theta (vertical) relative 3D axis
     // so, (0 0 1) is forward, (0 1 0) is up
-    glm::vec3 viewXZ = glm::vec3(view.x, 0.0f, view.z);
-    glm::vec3 viewZY = glm::vec3(0.0f, view.y, view.z);
-    phi = glm::acos(glm::dot(glm::normalize(viewXZ), glm::vec3(0, 0, -1)));
-    theta = glm::acos(glm::dot(glm::normalize(viewZY), glm::vec3(0, 1, 0)));
+    // this one is incorrect, since X has pos or neg values
+    /*phi = glm::acos(glm::dot(glm::normalize(viewXZ), glm::vec3(0, 0, -1)));*/
+    phi = atan2(-view.x, -view.z);
+    theta = glm::acos(glm::dot(view, -glm::vec3(0, 1, 0)));
     ogLookAt = cam.lookAt;
     zoom = glm::length(cam.position - ogLookAt);
 
@@ -385,6 +391,8 @@ int main(int argc, char** argv)
     // Initialize ImGui Data
     InitImguiData(guiData);
     InitDataContainer(guiData);
+
+    pathtraceInit(scene);
 
     // GLFW main loop
     mainLoop();
@@ -404,7 +412,7 @@ void saveImage()
         {
             int index = x + (y * width);
             glm::vec3 pix = renderState->image[index];
-            img.setPixel(width - 1 - x, y, glm::vec3(pix) / samples);
+            img.setPixel(width - 1 - x, y, glm::vec3(pix)/* / samples*/); // we device this in gathering
         }
     }
 
@@ -414,7 +422,7 @@ void saveImage()
     filename = ss.str();
 
     // CHECKITOUT
-    img.savePNG(filename);
+    img.savePNG("../saved_imgs/" + filename);
     //img.saveHDR(filename);  // Save a Radiance HDR file
 }
 
@@ -431,14 +439,19 @@ void runCuda()
         cam.view = -glm::normalize(cameraPosition);
         glm::vec3 v = cam.view;
         glm::vec3 u = glm::vec3(0, 1, 0);//glm::normalize(cam.up);
-        glm::vec3 r = glm::cross(v, u);
-        cam.up = glm::cross(r, v);
+        glm::vec3 r = glm::normalize(glm::cross(v, u));
+        cam.up = glm::normalize(glm::cross(r, v));
         cam.right = r;
 
         cam.position = cameraPosition;
         cameraPosition += cam.lookAt;
         cam.position = cameraPosition;
         camchanged = false;
+        focuschanged = false;
+    }
+    else if (focuschanged) {
+        iteration = 0;
+        focuschanged = false;
     }
 
     // Map OpenGL buffer object for writing from CUDA on a single GPU
@@ -446,8 +459,8 @@ void runCuda()
 
     if (iteration == 0)
     {
-        pathtraceFree();
-        pathtraceInit(scene);
+        pathtraceClear();
+        pathtraceGetGBuffer();
     }
 
     if (iteration < renderState->iterations)
@@ -457,8 +470,7 @@ void runCuda()
         cudaGLMapBufferObject((void**)&pbo_dptr, pbo);
 
         // execute the kernel
-        int frame = 0;
-        pathtrace(pbo_dptr, frame, iteration);
+        pathtrace(pbo_dptr, renderState->iterations, iteration);
 
         // unmap buffer object
         cudaGLUnmapBufferObject(pbo);
@@ -492,9 +504,22 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
             case GLFW_KEY_SPACE:
                 camchanged = true;
                 renderState = &scene->state;
-                Camera& cam = renderState->camera;
-                cam.lookAt = ogLookAt;
+                renderState->camera.lookAt = ogLookAt;
                 break;
+            case GLFW_KEY_LEFT_CONTROL:
+                ctrlPressed = true;
+                break;
+            case GLFW_KEY_LEFT_SHIFT:
+                shiftPressed = true;
+                break;
+        }
+    }
+    else if (action == GLFW_RELEASE) {
+        if (key == GLFW_KEY_LEFT_CONTROL) {
+            ctrlPressed = false;
+        }
+        if (key == GLFW_KEY_LEFT_SHIFT) {
+            shiftPressed = false;
         }
     }
 }
@@ -509,6 +534,23 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
     leftMousePressed = (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS);
     rightMousePressed = (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS);
     middleMousePressed = (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS);
+
+    // click the window
+    if (shiftPressed && button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
+        double xpos, ypos;
+        glfwGetCursorPos(window, &xpos, &ypos);
+
+        int winW, winH, fbW, fbH;
+        glfwGetWindowSize(window, &winW, &winH);
+        glfwGetFramebufferSize(window, &fbW, &fbH);
+
+        float scaleX = fbW / (float)winW;
+        float scaleY = fbH / (float)winH;
+
+        int px = int((winW - xpos - 1) * scaleX);
+        int py = int(ypos * scaleY);
+        focuschanged = pathtraceFocusOnPixel(px, py);
+    }
 }
 
 void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
@@ -528,7 +570,7 @@ void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
     }
     else if (rightMousePressed)
     {
-        zoom += (ypos - lastY) / height;
+        zoom += (ypos - lastY) / height * 5;
         zoom = std::fmax(0.1f, zoom);
         camchanged = true;
     }
@@ -536,8 +578,9 @@ void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
     {
         renderState = &scene->state;
         Camera& cam = renderState->camera;
-        glm::vec3 forward = cam.view;
-        forward.y = 0.0f;
+        glm::vec3 forward = ctrlPressed ? cam.view : cam.up;
+        if (ctrlPressed) forward.y = 0.0f;
+        else forward.z = 0.0f;
         forward = glm::normalize(forward);
         glm::vec3 right = cam.right;
         right.y = 0.0f;
