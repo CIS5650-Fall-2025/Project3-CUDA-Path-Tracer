@@ -18,7 +18,7 @@ __host__ __device__ float boxIntersectionTest(
     for (int xyz = 0; xyz < 3; ++xyz)
     {
         float qdxyz = q.direction[xyz];
-        /*if (glm::abs(qdxyz) > 0.00001f)*/
+        // if (glm::abs(qdxyz) > 0.00001f)
         {
             float t1 = (-0.5f - q.origin[xyz]) / qdxyz;
             float t2 = (+0.5f - q.origin[xyz]) / qdxyz;
@@ -110,4 +110,104 @@ __host__ __device__ float sphereIntersectionTest(
     }
 
     return glm::length(r.origin - intersectionPoint);
+}
+
+// AABB slab test — mirrors BVHBounds::intersect but usable on device
+__device__ static float aabbIntersect(const BVHBounds& bounds, const Ray& r)
+{
+    glm::vec3 invDir = glm::vec3(1.0f) / r.direction;
+    glm::vec3 tNear  = (bounds.minCorner - r.origin) * invDir;
+    glm::vec3 tFar   = (bounds.maxCorner - r.origin) * invDir;
+    glm::vec3 tMin   = glm::min(tNear, tFar);
+    glm::vec3 tMax   = glm::max(tNear, tFar);
+    float t0 = glm::max(glm::max(tMin.x, tMin.y), tMin.z);
+    float t1 = glm::min(glm::min(tMax.x, tMax.y), tMax.z);
+    if (t0 > t1)  return -1.f;
+    if (t0 > 0.f) return t0;
+    if (t1 > 0.f) return t1;
+    return -1.f;
+}
+
+// Möller–Trumbore triangle intersection (world-space vertices, no transform needed)
+__device__ static float triangleIntersect(
+    const TriangleVerts& tri,
+    const Ray& r,
+    glm::vec3& normal)
+{
+    const float EPS = 1e-6f;
+    glm::vec3 e1 = tri.v1 - tri.v0;
+    glm::vec3 e2 = tri.v2 - tri.v0;
+
+    glm::vec3 h = glm::cross(r.direction, e2);
+    float a = glm::dot(e1, h);
+    if (glm::abs(a) < EPS) return -1.f;  // ray parallel to triangle
+
+    float f = 1.f / a;
+    glm::vec3 s = r.origin - tri.v0;
+    float u = f * glm::dot(s, h);
+    if (u < 0.f || u > 1.f) return -1.f;
+
+    glm::vec3 q = glm::cross(s, e1);
+    float v = f * glm::dot(r.direction, q);
+    if (v < 0.f || (u + v) > 1.f) return -1.f;
+
+    float t = f * glm::dot(e2, q);
+    if (t < EPS) return -1.f;
+
+    float w = 1.f - u - v;
+    normal = glm::normalize(w * tri.n0 + u * tri.n1 + v * tri.n2);
+    if (glm::dot(r.direction, normal) > 0.f)
+        normal = -normal;
+
+    return t;
+}
+
+#define BVH_STACK_SIZE 64
+
+__device__ float meshIntersectionTest(
+    const Geom& mesh,
+    const Ray& r,
+    const LinearBVHNode* bvhNodes,
+    const TriangleVerts* bvhTriangles,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    int& materialId)
+{
+    float tMin = FLT_MAX;
+    glm::vec3 hitNormal(0.f);
+
+    int stack[BVH_STACK_SIZE];
+    int stackPtr = 0;
+    stack[stackPtr++] = mesh.rootNodeIdx;
+
+    while (stackPtr > 0) {
+        int idx = stack[--stackPtr];
+        const LinearBVHNode& node = bvhNodes[idx];
+
+        float boxT = aabbIntersect(node.bounds, r);
+        if (boxT < 0.f || boxT >= tMin) continue;  // miss or behind current best
+
+        if (node.triangle_idx >= 0) {
+            // Leaf: test actual triangle
+            glm::vec3 n;
+            float t = triangleIntersect(bvhTriangles[node.triangle_idx], r, n);
+            if (t > 0.f && t < tMin) {
+                tMin      = t;
+                hitNormal = n;
+                materialId = bvhTriangles[node.triangle_idx].materialId;
+            }
+        } else {
+            // Interior: push both children; left child is always at idx+1
+            if (stackPtr + 1 < BVH_STACK_SIZE) {
+                stack[stackPtr++] = idx + 1;
+                stack[stackPtr++] = node.secondChildOffset;
+            }
+        }
+    }
+
+    if (tMin == FLT_MAX) return -1.f;
+
+    intersectionPoint = r.origin + tMin * r.direction;
+    normal = hitNormal;
+    return tMin;
 }

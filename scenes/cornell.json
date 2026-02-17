@@ -24,9 +24,8 @@
         },
         "specular_white":
         {
-            "TYPE":"Specular",
-            "RGB":[0.98, 0.98, 0.98],
-            "ROUGHNESS":0.0
+            "TYPE":"Diffuse",
+            "RGB":[0.98, 0.98, 0.98]
         }
     },
     "Camera":
@@ -38,7 +37,9 @@
         "FILE":"cornell",
         "EYE":[0.0,5.0,10.5],
         "LOOKAT":[0.0,5.0,0.0],
-        "UP":[0.0,1.0,0.0]
+        "UP":[0.0,1.0,0.0],
+        "FOCAL_DISTANCE":8.0,
+        "LENS_RADIUS":0.2
     },
     "Objects":
     [

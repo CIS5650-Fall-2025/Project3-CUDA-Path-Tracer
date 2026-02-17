@@ -71,3 +71,13 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
+
+__device__ float meshIntersectionTest(
+    const Geom& mesh,
+    const Ray& r,
+    const LinearBVHNode* bvhNodes,
+    const TriangleVerts* bvhTriangles,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    int& materialId);
