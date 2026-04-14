@@ -266,6 +266,7 @@ void RenderImGui()
 
     bool show_demo_window = true;
     bool show_another_window = false;
+
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
     static float f = 0.0f;
     static int counter = 0;
@@ -273,16 +274,51 @@ void RenderImGui()
     ImGui::Begin("Path Tracer Analytics");                  // Create a window called "Hello, world!" and append into it.
     
     // LOOK: Un-Comment to check the output window and usage
-    //ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
-    //ImGui::Checkbox("Demo Window", &show_demo_window);      // Edit bools storing our window open/close state
-    //ImGui::Checkbox("Another Window", &show_another_window);
+    ImGui::Text("Optimization Settings");               // Display some text (you can use a format strings too)
+    ImGui::Checkbox("Use stream compaction", &imguiData->settings.usePartition);
+    ImGui::Checkbox("Use material sort", &imguiData->settings.useMaterialSort);
+    ImGui::Checkbox("Use Russian Roulette", &imguiData->settings.useRussianRoulette);
+    ImGui::Checkbox("Use BVH (Be careful!)", &imguiData->settings.useBVH);
+    
+    ImGui::Text("Scene Settings");
+    ImGui::Checkbox("Use jittered anti-aliasing", &imguiData->settings.useAA);
+    ImGui::InputInt("Bounces", &imguiData->settings.bounces);
+
+    ImGui::Text("Depth of Field Settings");
+    ImGui::Checkbox("Use Depth of Field", &imguiData->settings.useDOF);
+    ImGui::SliderFloat("Focal length", &imguiData->settings.focalLengthDOF, 0.0f, 10.0f);
+    ImGui::SliderFloat("Aperture size", &imguiData->settings.apertureDOF, 0.0f, 1.0f);
+
+    ImGui::Text("Tonemapping");
+    ImGui::Checkbox("Use ACES tonemapping", &imguiData->settings.useACES);
+
+    ImGui::Text("Debug Toggles");               // Display some text (you can use a format strings too)
+    ImGui::Checkbox("Use Debug Shader", &imguiData->settings.useDebugShader);
 
     //ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
     //ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
 
+    if (ImGui::Button("Re-render scene") && !camchanged)
+    {
+        camchanged = true;
+    }
+
     //if (ImGui::Button("Button"))                            // Buttons return true when clicked (most widgets return true when edited/activated)
     //    counter++;
-    //ImGui::SameLine();
+    ImGui::Text("Camera Eye: (%.3f, %.3f, %.3f", 
+        scene->state.camera.position.x, 
+        scene->state.camera.position.y,
+        scene->state.camera.position.z);
+    ImGui::Text("Camera Look At: (%.3f, %.3f, %.3f", 
+        scene->state.camera.lookAt.x, 
+        scene->state.camera.lookAt.y,
+        scene->state.camera.lookAt.z);    
+    ImGui::Text("Camera Up: (%.3f, %.3f, %.3f", 
+        scene->state.camera.up.x, 
+        scene->state.camera.up.y,
+        scene->state.camera.up.z);
+
+
     //ImGui::Text("counter = %d", counter);
     ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
@@ -355,6 +391,7 @@ int main(int argc, char** argv)
 
     //Create Instance for ImGUIData
     guiData = new GuiDataContainer();
+    guiData->settings.bounces = scene->state.traceDepth;
 
     // Set up camera stuff from loaded path tracer settings
     iteration = 0;

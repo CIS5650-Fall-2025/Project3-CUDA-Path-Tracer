@@ -12,7 +12,14 @@
 enum GeomType
 {
     SPHERE,
-    CUBE
+    CUBE,
+    TRIANGLE
+};
+
+enum MediumType
+{
+    VACUUM,
+    ISOTROPIC
 };
 
 struct Ray
@@ -33,6 +40,30 @@ struct Geom
     glm::mat4 invTranspose;
 };
 
+// Triangle struct for storing helpful info.
+struct Triangle
+{
+    glm::vec3 v1;
+    glm::vec3 v2;
+    glm::vec3 v3;
+    glm::vec3 centroid;
+    int materialid;
+};
+
+struct BVHNode
+{
+    glm::vec3 aabbMin, aabbMax;
+    int leftChild, rightChild;
+    int firstIdx, prims;
+};
+
+struct Texture
+{
+    std::vector<glm::vec4> data; 
+    float* host_textureData;
+    int width, height, channels = 0;
+};
+
 struct Material
 {
     glm::vec3 color;
@@ -45,6 +76,15 @@ struct Material
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+
+    // PBR
+    float roughness;
+    float metallic;
+    float subsurface;
+    float absorptionMultiplier;
+
+    // Procedural stuff
+    float pattern;
 };
 
 struct Camera
@@ -71,9 +111,15 @@ struct RenderState
 struct PathSegment
 {
     Ray ray;
+    glm::vec3 radiance;
     glm::vec3 color;
+    glm::vec3 microNormal;
     int pixelIndex;
     int remainingBounces;
+
+    // Probability that a given lobe/bsdf is chosen, tweaking the result
+    // medium o
+    MediumType medium;
 };
 
 // Use with a corresponding PathSegment to do:
