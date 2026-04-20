@@ -1,0 +1,46 @@
+{
+    "Materials":
+    {
+        "light":
+        {
+            "TYPE":"Emitting",
+            "RGB":[1.0, 1.0, 1.0],
+            "EMITTANCE": 10.0
+        },
+        "diffuse_black":
+        {
+            "TYPE":"Diffuse",
+            "RGB":[0.0, 0.0, 0.0]
+        }
+    },
+    "GLTF": [
+        {
+        "Path": "../scenes/Balls/MetalRoughSpheres.gltf",
+        "Rot": [0.0, 90.0, 0.0],
+        "Trans": [0.0, 0.0, 0.0],
+        "Scale": [0.5, 0.5, 0.5]
+        }
+
+    ],
+    "Camera":
+    {
+        "RES":[800,800],
+        "FOVY":45.0,
+        "ITERATIONS":5000,
+        "DEPTH":8,
+        "FILE":"test",
+        "EYE":[0.0,0.0,10.5],
+        "LOOKAT":[0.0,0.0,0.0],
+        "UP":[0.0,1.0,0.0]
+    },
+    "Objects":
+    [
+        {
+            "TYPE":"cube",
+            "MATERIAL":"light",
+            "TRANS":[0.0,20.0,0.0],
+            "ROTAT":[0.0,0.0,0.0],
+            "SCALE":[6.0,0.3,6.0]
+        }
+    ]
+}

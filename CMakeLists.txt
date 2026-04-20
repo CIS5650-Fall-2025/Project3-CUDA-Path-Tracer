@@ -22,6 +22,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 find_package(OpenGL REQUIRED)
+find_package(CUDAToolkit REQUIRED)
 
 if(UNIX)
     include_directories("${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES}")
@@ -57,6 +58,11 @@ set(headers
     src/scene.h
     src/sceneStructs.h
     src/utilities.h
+    src/utils.cuh
+    src/tiny_gltf.h
+    src/stb_image.h
+    src/stb_image_write.h
+    src/GLTFManager.h
 )
 
 set(sources
@@ -69,6 +75,9 @@ set(sources
     src/interactions.cu
     src/scene.cpp
     src/utilities.cpp
+    src/utils.cu
+    src/tiny_gltf_util.cpp
+    src/GLTFManager.cu
 )
 
 set(imgui_headers
@@ -103,14 +112,12 @@ source_group("Sources" FILES ${sources})
 source_group("ImGui\\Headers" FILES ${imgui_headers})
 source_group("ImGui\\Sources" FILES ${imgui_sources})
 
-#add_subdirectory(src/ImGui)
-#add_subdirectory(stream_compaction)  # TODO: uncomment if using your stream compaction
-
 add_executable(${CMAKE_PROJECT_NAME} ${sources} ${headers} ${imgui_sources} ${imgui_headers})
 target_link_libraries(${CMAKE_PROJECT_NAME}
     ${GL_LIBRARIES}
-    #stream_compaction  # TODO: uncomment if using your stream compaction
+    CUDA::cudart
 )
+
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
 set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES CUDA_ARCHITECTURES native)
 

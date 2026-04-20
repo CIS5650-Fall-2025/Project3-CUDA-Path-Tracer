@@ -65,6 +65,23 @@ void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods
 void mousePositionCallback(GLFWwindow* window, double xpos, double ypos);
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
 
+// Extra imgui vars
+bool isCompact = true;
+bool isMatSort = false;
+bool isTimed = false;
+bool isStochastic = true;
+std::string envmapPath = "";
+std::string selectedPath = "";
+const char* mapNames[] = { "None", "Bridge", "Bonifacio Street", "Fireplace",
+                            "Light Interior", "Preller Drive", "Kloppenheim", "Kiara Dawn", "Photostudio"};
+
+const char* drawNames[] = { "Standard", "BVH", "Albedo", "Normals", "MetalRough", "Depth", "Materials"};
+int drawInt = 0;
+DrawMode drawMode = STANDARD;
+int mapIdx = 0;
+float imguiFocal = 10.f;
+float imguiLens = 0.f;
+
 std::string currentTimeString()
 {
     time_t now;
@@ -249,6 +266,49 @@ bool init()
     return true;
 }
 
+float toSRGB(float x) {
+    x = fmaxf(x, 0.0f);
+    return (x <= 0.0031308f) ? (12.92f * x) : (1.055f * powf(x, 1.0f / 2.4f) - 0.055f);
+}
+
+glm::vec3 reinhardOp(glm::vec3 color) {
+    color = color / (glm::vec3(1.0f) + color);
+    return glm::clamp(color, 0.0f, 1.0f);
+}
+
+glm::vec3 convertOutCols(glm::vec3 color)
+{
+    //color = reinhardOp(color);
+    //return glm::vec3(toSRGB(color.x), toSRGB(color.y), toSRGB(color.z));
+    return color;
+}
+
+void saveImage()
+{
+    float samples = iteration;
+    // output image file
+    Image img(width, height);
+
+    for (int x = 0; x < width; x++)
+    {
+        for (int y = 0; y < height; y++)
+        {
+            int index = x + (y * width);
+            glm::vec3 pix = renderState->image[index];
+            img.setPixel(width - 1 - x, y, convertOutCols(glm::vec3(pix) / samples));
+        }
+    }
+
+    std::string filename = renderState->imageName;
+    std::ostringstream ss;
+    ss << filename << "." << startTimeString << "." << samples << "samp";
+    filename = ss.str();
+
+    // CHECKITOUT
+    img.savePNG(filename);
+    //img.saveHDR(filename);  // Save a Radiance HDR file
+}
+
 void InitImguiData(GuiDataContainer* guiData)
 {
     imguiData = guiData;
@@ -271,6 +331,11 @@ void RenderImGui()
     static int counter = 0;
 
     ImGui::Begin("Path Tracer Analytics");                  // Create a window called "Hello, world!" and append into it.
+    ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
+    ImGui::Text("Number of triangles from GLTFS: %d", scene->numTriangles);
+    ImGui::Text("Number of BVH Nodes: %d", scene->numBVHnodes);
+    ImGui::Text("Number of iterations: %d", iteration);
+    ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
     
     // LOOK: Un-Comment to check the output window and usage
     //ImGui::Text("This is some useful text.");               // Display some text (you can use a format strings too)
@@ -279,13 +344,150 @@ void RenderImGui()
 
     //ImGui::SliderFloat("float", &f, 0.0f, 1.0f);            // Edit 1 float using a slider from 0.0f to 1.0f
     //ImGui::ColorEdit3("clear color", (float*)&clear_color); // Edit 3 floats representing a color
+    ImGuiTabBarFlags tabFlags = ImGuiTabBarFlags_None;
+    if (ImGui::BeginTabBar("Tabs", tabFlags))
+    {
+        if (ImGui::BeginTabItem("Visuals"))
+        {
+            // Environment Map selection
+            ImGui::Text("Environment Maps");
+            ImGui::Combo(" ", &mapIdx, mapNames, IM_ARRAYSIZE(mapNames));
+            switch (mapIdx)
+            {
+            case 0:
+                selectedPath = "";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->clearEnvironmentMap();
+                }
+                break;
+            case 1:
+                selectedPath = "../scenes/Environments/Bridge_3k.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            case 2:
+                selectedPath = "../scenes/Environments/bonifacio_street.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            case 3:
+                selectedPath = "../scenes/Environments/fireplace_4k.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            case 4:
+                selectedPath = "../scenes/Environments/cayley_interior_4k.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            case 5:
+                selectedPath = "../scenes/Environments/preller_drive_4k.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            case 6:
+                selectedPath = "../scenes/Environments/kloppenheim_02_4k.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            case 7:
+                selectedPath = "../scenes/Environments/kiara_1_dawn_4k.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            case 8:
+                selectedPath = "../scenes/Environments/brown_photostudio_02_4k.hdr";
+                if (envmapPath != selectedPath)
+                {
+                    camchanged = true;
+                    envmapPath = selectedPath;
+                    scene->loadEnvironmentMap(envmapPath);
+                }
+                break;
+            }
 
+            // render mode selection
+            ImGui::Text("Select Draw Mode");
+            ImGui::Combo("##DM", &drawInt, drawNames, IM_ARRAYSIZE(drawNames));
+            if (drawInt != drawMode)
+            {
+                camchanged = true;
+                drawMode = static_cast<DrawMode>(drawInt);
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Cam and Rays"))
+        {
+            ImGui::Checkbox("Toggle Stochastic Sampling", &isStochastic);
+            // Depth of Camera
+            ImGui::SliderFloat("Focal Length", &imguiFocal, 0.1f, 20.f, "%.1f");
+            ImGui::SliderFloat("Lens Radius", &imguiLens, 0.f, 5.f, "%.1f");
+            if (imguiFocal != renderState->camera.focalLength || imguiLens != renderState->camera.lensRadius)
+            {
+                renderState->camera.focalLength = imguiFocal;
+                renderState->camera.lensRadius = imguiLens;
+                camchanged = true;
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Performance"))
+        {
+            ImGui::Checkbox("Toggle Stream Compaction", &isCompact);
+            ImGui::Checkbox("Toggle Material Sorting", &isMatSort);
+            ImGui::Checkbox("Toggle Render Timings", &isTimed);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Cam Info"))
+        {
+            Camera cam = renderState->camera;
+            ImGui::Text("Eye: %f, %f, %f", cam.position.x, cam.position.y, cam.position.z);
+            ImGui::Text("Look at: %f, %f, %f", cam.lookAt.x, cam.lookAt.y, cam.lookAt.z);
+            ImGui::Text("Up: %f, %f, %f", cam.up.x, cam.up.y, cam.up.z);
+
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+
+    if (ImGui::Button("Save Image")) {
+        saveImage();
+    }
+    
     //if (ImGui::Button("Button"))                            // Buttons return true when clicked (most widgets return true when edited/activated)
     //    counter++;
     //ImGui::SameLine();
     //ImGui::Text("counter = %d", counter);
-    ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
-    ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
     ImGui::End();
 
 
@@ -392,32 +594,6 @@ int main(int argc, char** argv)
     return 0;
 }
 
-void saveImage()
-{
-    float samples = iteration;
-    // output image file
-    Image img(width, height);
-
-    for (int x = 0; x < width; x++)
-    {
-        for (int y = 0; y < height; y++)
-        {
-            int index = x + (y * width);
-            glm::vec3 pix = renderState->image[index];
-            img.setPixel(width - 1 - x, y, glm::vec3(pix) / samples);
-        }
-    }
-
-    std::string filename = renderState->imageName;
-    std::ostringstream ss;
-    ss << filename << "." << startTimeString << "." << samples << "samp";
-    filename = ss.str();
-
-    // CHECKITOUT
-    img.savePNG(filename);
-    //img.saveHDR(filename);  // Save a Radiance HDR file
-}
-
 void runCuda()
 {
     if (camchanged)
@@ -438,7 +614,6 @@ void runCuda()
         cam.position = cameraPosition;
         cameraPosition += cam.lookAt;
         cam.position = cameraPosition;
-        camchanged = false;
     }
 
     // Map OpenGL buffer object for writing from CUDA on a single GPU
@@ -446,8 +621,9 @@ void runCuda()
 
     if (iteration == 0)
     {
-        pathtraceFree();
-        pathtraceInit(scene);
+        pathtraceFree(camchanged);
+        pathtraceInit(scene, envmapPath);
+        if (camchanged) camchanged = false;
     }
 
     if (iteration < renderState->iterations)
@@ -458,7 +634,7 @@ void runCuda()
 
         // execute the kernel
         int frame = 0;
-        pathtrace(pbo_dptr, frame, iteration);
+        pathtrace(pbo_dptr, frame, iteration, isCompact, isMatSort, isStochastic, drawMode, isTimed);
 
         // unmap buffer object
         cudaGLUnmapBufferObject(pbo);
@@ -466,7 +642,7 @@ void runCuda()
     else
     {
         saveImage();
-        pathtraceFree();
+        pathtraceFree(camchanged);
         cudaDeviceReset();
         exit(EXIT_SUCCESS);
     }
@@ -486,7 +662,7 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 saveImage();
                 glfwSetWindowShouldClose(window, GL_TRUE);
                 break;
-            case GLFW_KEY_S:
+            case GLFW_KEY_X:
                 saveImage();
                 break;
             case GLFW_KEY_SPACE:
@@ -496,6 +672,33 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 cam.lookAt = ogLookAt;
                 break;
         }
+    }
+    switch (key)
+    {
+    case GLFW_KEY_A:
+        phi -= 0.02f;
+        camchanged = true;
+        break;
+    case GLFW_KEY_D:
+        phi += 0.02f;
+        camchanged = true;
+        break;
+    case GLFW_KEY_W:
+        zoom -= 0.1f;
+        camchanged = true;
+        break;
+    case GLFW_KEY_S:
+        zoom += 0.1f;
+        camchanged = true;
+        break;
+    case GLFW_KEY_Q:
+        theta -= 0.02f;
+        camchanged = true;
+        break;
+    case GLFW_KEY_E:
+        theta += 0.02f;
+        camchanged = true;
+        break;
     }
 }
 

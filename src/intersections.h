@@ -1,10 +1,10 @@
 #pragma once
 
 #include "sceneStructs.h"
+#include "utilities.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtx/intersect.hpp>
-
 
 /**
  * Handy-dandy hash function that provides seeds for random number generation.
@@ -71,3 +71,27 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
+__host__ __device__ float triangleIntersectionTest(
+    Triangle triangle,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    glm::vec2& uv,
+    bool& outside);
+
+__device__ bool IntersectAABB_Naive(const Ray& ray, const glm::vec3 bmin, const glm::vec3 bmax, float temp_T);
+
+__device__ float IntersectAABB_Dist(const Ray& ray, const glm::vec3 bmin, const glm::vec3 bmax, float temp_T);
+
+__device__ float IntersectBVH_Naive(Ray& ray, const uint32_t nodeIdx, BVHNode* bvhNode, int* triIdx, Triangle* tri, float temp_t,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    glm::vec2& uv,
+    bool& outside, int& idx);
+
+__device__ float IntersectBVH_Dist(Ray& ray, const uint32_t nodeIdx, BVHNode* bvhNode, int* triIdx, Triangle* tri, float temp_t,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    glm::vec2& uv,
+    bool& outside, int& idx);
