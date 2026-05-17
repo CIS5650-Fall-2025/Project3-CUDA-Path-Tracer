@@ -1,4 +1,6 @@
 #include "scene.h"
+#include "objLoader.h"
+#include "bvh.h"
 
 #include "utilities.h"
 
@@ -10,9 +12,44 @@
 #include <iostream>
 #include <string>
 #include <unordered_map>
+#include <memory>
+#include <chrono>
 
 using namespace std;
 using json = nlohmann::json;
+
+// Helper function to compute bounds for geometry
+Bounds3f computeGeomBounds(const Geom& geom) {
+    Bounds3f bounds;
+    if (geom.type == SPHERE) {
+        // For sphere, compute bounds in world space
+        glm::vec3 center = glm::vec3(geom.transform * glm::vec4(0, 0, 0, 1));
+        float radius = glm::length(glm::vec3(geom.transform * glm::vec4(0.5f, 0, 0, 0)));
+        bounds.pMin = center - glm::vec3(radius);
+        bounds.pMax = center + glm::vec3(radius);
+    } else if (geom.type == CUBE) {
+        // For cube, transform corners and compute bounds
+        glm::vec3 corners[8] = {
+            {-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f},
+            {-0.5f, 0.5f, -0.5f}, {0.5f, 0.5f, -0.5f},
+            {-0.5f, -0.5f, 0.5f}, {0.5f, -0.5f, 0.5f},
+            {-0.5f, 0.5f, 0.5f}, {0.5f, 0.5f, 0.5f}
+        };
+        bounds = Bounds3f();
+        for (int i = 0; i < 8; ++i) {
+            glm::vec3 worldPos = glm::vec3(geom.transform * glm::vec4(corners[i], 1.0f));
+            bounds = Union(bounds, worldPos);
+        }
+    }
+    return bounds;
+}
+
+Bounds3f computeTriangleBounds(const Triangle& tri) {
+    Bounds3f bounds(tri.v0);
+    bounds = Union(bounds, tri.v1);
+    bounds = Union(bounds, tri.v2);
+    return bounds;
+}
 
 Scene::Scene(string filename)
 {
@@ -47,17 +84,34 @@ void Scene::loadFromJSON(const std::string& jsonName)
         {
             const auto& col = p["RGB"];
             newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasReflective = 0.0f;
+            newMaterial.hasRefractive = 0.0f;
+            newMaterial.emittance = 0.0f;
         }
         else if (p["TYPE"] == "Emitting")
         {
             const auto& col = p["RGB"];
             newMaterial.color = glm::vec3(col[0], col[1], col[2]);
             newMaterial.emittance = p["EMITTANCE"];
+            newMaterial.hasReflective = 0.0f;
+            newMaterial.hasRefractive = 0.0f;
         }
         else if (p["TYPE"] == "Specular")
         {
             const auto& col = p["RGB"];
             newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasReflective = 1.0f;
+            newMaterial.hasRefractive = 0.0f;
+            newMaterial.emittance = 0.0f;
+        }
+        else if (p["TYPE"] == "Refractive")
+        {
+            const auto& col = p["RGB"];
+            newMaterial.color = glm::vec3(col[0], col[1], col[2]);
+            newMaterial.hasRefractive = 1.0f;
+            newMaterial.hasReflective = 0.0f;
+            newMaterial.emittance = 0.0f;
+            newMaterial.indexOfRefraction = p["REFRACTION"];
         }
         MatNameToID[name] = materials.size();
         materials.emplace_back(newMaterial);
@@ -66,6 +120,37 @@ void Scene::loadFromJSON(const std::string& jsonName)
     for (const auto& p : objectsData)
     {
         const auto& type = p["TYPE"];
+        
+        if (type == "mesh")
+        {
+            // Load OBJ mesh
+            std::string filename = p["FILE"];
+            int materialId = MatNameToID[p["MATERIAL"]];
+            auto meshTriangles = OBJLoader::loadOBJ(filename, materialId);
+            
+            // Apply transformations to triangles
+            const auto& trans = p["TRANS"];
+            const auto& rotat = p["ROTAT"];
+            const auto& scale = p["SCALE"];
+            glm::vec3 translation = glm::vec3(trans[0], trans[1], trans[2]);
+            glm::vec3 rotation = glm::vec3(rotat[0], rotat[1], rotat[2]);
+            glm::vec3 scaleVec = glm::vec3(scale[0], scale[1], scale[2]);
+            
+            glm::mat4 transform = utilityCore::buildTransformationMatrix(translation, rotation, scaleVec);
+            glm::mat3 normalMat = glm::mat3(glm::transpose(glm::inverse(transform)));
+            
+            for (auto& tri : meshTriangles) {
+                tri.v0 = glm::vec3(transform * glm::vec4(tri.v0, 1.0f));
+                tri.v1 = glm::vec3(transform * glm::vec4(tri.v1, 1.0f));
+                tri.v2 = glm::vec3(transform * glm::vec4(tri.v2, 1.0f));
+                tri.n0 = glm::normalize(normalMat * tri.n0);
+                tri.n1 = glm::normalize(normalMat * tri.n1);
+                tri.n2 = glm::normalize(normalMat * tri.n2);
+                triangles.push_back(tri);
+            }
+            continue;
+        }
+        
         Geom newGeom;
         if (type == "cube")
         {
@@ -117,8 +202,40 @@ void Scene::loadFromJSON(const std::string& jsonName)
 
     camera.view = glm::normalize(camera.lookAt - camera.position);
 
+    //for part 2 - 02 depth of field
+    camera.lensRadius = cameraData.contains("LENS_RADIUS") ? (float)cameraData["LENS_RADIUS"] : 0.1f;
+    camera.focalDistance = cameraData.contains("FOCAL_DISTANCE") ? (float)cameraData["FOCAL_DISTANCE"] : glm::length(camera.lookAt - camera.position);
+    
     //set up render camera stuff
     int arraylen = camera.resolution.x * camera.resolution.y;
     state.image.resize(arraylen);
     std::fill(state.image.begin(), state.image.end(), glm::vec3());
+    
+    // Load environment map if specified
+    if (data.contains("EnvMap")) {
+        const auto& envMapData = data["EnvMap"];
+        const auto& envmap_path = envMapData["PATH"];
+        std::string fullenvpath = envmap_path.get<std::string>();
+        envMap.loadToCPU(fullenvpath);
+        std::cout << "Loaded environment map: " << fullenvpath << std::endl;
+    }
+    
+    // Build BVH
+    std::vector<std::shared_ptr<Primitive>> primitives;
+    for (int i = 0; i < geoms.size(); ++i) {
+        Bounds3f bounds = computeGeomBounds(geoms[i]);
+        primitives.push_back(std::make_shared<Primitive>(i, bounds));
+    }
+    for (int i = 0; i < triangles.size(); ++i) {
+        Bounds3f bounds = computeTriangleBounds(triangles[i]);
+        primitives.push_back(std::make_shared<Primitive>(geoms.size() + i, bounds));
+    }
+    if (!primitives.empty()) {
+        auto start = std::chrono::high_resolution_clock::now();
+        bvhAccel = std::make_unique<BVHAccel>(primitives, 1);
+        auto end = std::chrono::high_resolution_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+        std::cout << "Built BVH with " << bvhAccel->totalNodes << " nodes for " 
+                  << primitives.size() << " primitives in " << duration.count() << "ms" << std::endl;
+    }
 }

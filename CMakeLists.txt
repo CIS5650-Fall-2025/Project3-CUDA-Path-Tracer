@@ -57,6 +57,9 @@ set(headers
     src/scene.h
     src/sceneStructs.h
     src/utilities.h
+    src/objLoader.h
+    src/texture.h
+    src/bvh.h
 )
 
 set(sources
@@ -69,6 +72,9 @@ set(sources
     src/interactions.cu
     src/scene.cpp
     src/utilities.cpp
+    src/objLoader.cpp
+    src/texture.cpp
+    src/bvh.cpp
 )
 
 set(imgui_headers
