@@ -5,13 +5,12 @@
 #include <thrust/random.h>
 
 __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
-    glm::vec3 normal,
-    thrust::default_random_engine &rng)
+    glm::vec3 normal, thrust::default_random_engine& rng)
 {
     thrust::uniform_real_distribution<float> u01(0, 1);
 
-    float up = sqrt(u01(rng)); // cos(theta)
-    float over = sqrt(1 - up * up); // sin(theta)
+    float up = sqrt(u01(rng));       // cos(theta)
+    float over = sqrt(1 - up * up);  // sin(theta)
     float around = u01(rng) * TWO_PI;
 
     // Find a direction that is not the normal based off of whether or not the
@@ -23,35 +22,64 @@ __host__ __device__ glm::vec3 calculateRandomDirectionInHemisphere(
     if (abs(normal.x) < SQRT_OF_ONE_THIRD)
     {
         directionNotNormal = glm::vec3(1, 0, 0);
-    }
-    else if (abs(normal.y) < SQRT_OF_ONE_THIRD)
+    } else if (abs(normal.y) < SQRT_OF_ONE_THIRD)
     {
         directionNotNormal = glm::vec3(0, 1, 0);
-    }
-    else
+    } else
     {
         directionNotNormal = glm::vec3(0, 0, 1);
     }
 
     // Use not-normal direction to generate two perpendicular directions
-    glm::vec3 perpendicularDirection1 =
-        glm::normalize(glm::cross(normal, directionNotNormal));
-    glm::vec3 perpendicularDirection2 =
-        glm::normalize(glm::cross(normal, perpendicularDirection1));
+    glm::vec3 perpendicularDirection1 = glm::normalize(glm::cross(normal, directionNotNormal));
+    glm::vec3 perpendicularDirection2 = glm::normalize(glm::cross(normal, perpendicularDirection1));
 
-    return up * normal
-        + cos(around) * over * perpendicularDirection1
-        + sin(around) * over * perpendicularDirection2;
+    return up * normal + cos(around) * over * perpendicularDirection1
+           + sin(around) * over * perpendicularDirection2;
 }
 
-__host__ __device__ void scatterRay(
-    PathSegment & pathSegment,
-    glm::vec3 intersect,
-    glm::vec3 normal,
-    const Material &m,
-    thrust::default_random_engine &rng)
+__host__ __device__ void calculateSpecularReflection(PathSegment& pathSegment,
+                                                     glm::vec3 intersect,
+                                                     glm::vec3 normal,
+                                                     const Material& m,
+                                                     thrust::default_random_engine& rng)
+{
+    float BIG_EPSILON = 0.01;  // because so big
+
+    bool entering = dot(normal, pathSegment.ray.direction) < 0;
+    if (entering)
+    {
+        pathSegment.ray.origin = intersect + BIG_EPSILON * normal;
+    } else
+    {
+        pathSegment.ray.origin = intersect + BIG_EPSILON * -normal;
+    }
+
+    pathSegment.ray.direction = pathSegment.ray.direction
+                                - 2 * glm::dot(pathSegment.ray.direction, normal) * normal;
+    pathSegment.color *= m.color;
+}
+
+__host__ __device__ void scatterRay(PathSegment& pathSegment,
+                                    const glm::vec3 intersect,
+                                    const glm::vec3 normal,
+                                    const Material& m,
+                                    thrust::default_random_engine& rng)
 {
     // TODO: implement this.
     // A basic implementation of pure-diffuse shading will just call the
     // calculateRandomDirectionInHemisphere defined above.
+
+    if (m.isReflective)
+    {
+        calculateSpecularReflection(pathSegment, intersect, normal, m, rng);
+    } else
+    {
+        pathSegment.ray.direction = calculateRandomDirectionInHemisphere(normal, rng);
+        pathSegment.ray.origin = intersect;
+
+        pathSegment.color *= m.color;
+    }
+
+    pathSegment.remainingBounces--;
 }

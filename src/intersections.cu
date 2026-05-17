@@ -1,14 +1,10 @@
 #include "intersections.h"
 
 __host__ __device__ float boxIntersectionTest(
-    Geom box,
-    Ray r,
-    glm::vec3 &intersectionPoint,
-    glm::vec3 &normal,
-    bool &outside)
+    Geom box, Ray r, glm::vec3& intersectionPoint, glm::vec3& normal, bool& outside)
 {
     Ray q;
-    q.origin    =                multiplyMV(box.inverseTransform, glm::vec4(r.origin   , 1.0f));
+    q.origin = multiplyMV(box.inverseTransform, glm::vec4(r.origin, 1.0f));
     q.direction = glm::normalize(multiplyMV(box.inverseTransform, glm::vec4(r.direction, 0.0f)));
 
     float tmin = -1e38f;
@@ -57,11 +53,7 @@ __host__ __device__ float boxIntersectionTest(
 }
 
 __host__ __device__ float sphereIntersectionTest(
-    Geom sphere,
-    Ray r,
-    glm::vec3 &intersectionPoint,
-    glm::vec3 &normal,
-    bool &outside)
+    Geom sphere, Ray r, glm::vec3& intersectionPoint, glm::vec3& normal, bool& outside)
 {
     float radius = .5;
 
@@ -73,7 +65,8 @@ __host__ __device__ float sphereIntersectionTest(
     rt.direction = rd;
 
     float vDotDirection = glm::dot(rt.origin, rt.direction);
-    float radicand = vDotDirection * vDotDirection - (glm::dot(rt.origin, rt.origin) - powf(radius, 2));
+    float radicand = vDotDirection * vDotDirection
+                     - (glm::dot(rt.origin, rt.origin) - powf(radius, 2));
     if (radicand < 0)
     {
         return -1;
@@ -88,13 +81,11 @@ __host__ __device__ float sphereIntersectionTest(
     if (t1 < 0 && t2 < 0)
     {
         return -1;
-    }
-    else if (t1 > 0 && t2 > 0)
+    } else if (t1 > 0 && t2 > 0)
     {
         t = min(t1, t2);
         outside = true;
-    }
-    else
+    } else
     {
         t = max(t1, t2);
         outside = false;
@@ -104,10 +95,61 @@ __host__ __device__ float sphereIntersectionTest(
 
     intersectionPoint = multiplyMV(sphere.transform, glm::vec4(objspaceIntersection, 1.f));
     normal = glm::normalize(multiplyMV(sphere.invTranspose, glm::vec4(objspaceIntersection, 0.f)));
-    if (!outside)
-    {
-        normal = -normal;
-    }
+    // if (!outside)
+    // {
+    //     normal = -normal;
+    // }
 
     return glm::length(r.origin - intersectionPoint);
+}
+
+__host__ __device__ float meshIntersectionTest(
+    Geom m, Ray r, glm::vec3& intersectionPoint, glm::vec3& normal, bool& outside)
+{
+    // transform ray to object space
+    Ray q;
+    q.origin = multiplyMV(m.inverseTransform, glm::vec4(r.origin, 1.0f));
+    q.direction = glm::normalize(multiplyMV(m.inverseTransform, glm::vec4(r.direction, 0.0f)));
+
+    float t_best = FLT_MAX;
+    glm::vec3 tempIntersection;
+
+    // iterate over all triangles in the mesh.
+    int triCount = m.mesh.triCount;
+    for (int i = 0; i < triCount; i++)
+    {
+        glm::ivec3 tri = m.mesh.triVerts[i];
+        glm::vec3 v0 = m.mesh.points[tri.x];
+        glm::vec3 v1 = m.mesh.points[tri.y];
+        glm::vec3 v2 = m.mesh.points[tri.z];
+        float t;
+        glm::vec3 baryCoord;
+
+        if (glm::intersectRayTriangle(q.origin, q.direction, v0, v1, v2, baryCoord))
+        {
+            t = baryCoord.z;
+            if (t > 0.0f && t < t_best)
+            {
+                t_best = t;
+                tempIntersection = q.origin + q.direction * t;
+
+                float u = baryCoord.x;
+                float v = baryCoord.y;
+                float w = 1.0f - u - v;
+                glm::vec3 n0 = m.mesh.normals[tri.x];
+                glm::vec3 n1 = m.mesh.normals[tri.y];
+                glm::vec3 n2 = m.mesh.normals[tri.z];
+                glm::vec3 interpNormal = w * n0 + u * n1 + v * n2;
+                normal = glm::normalize(multiplyMV(m.invTranspose, glm::vec4(interpNormal, 0.0f)));
+            }
+        }
+    }
+
+    if (t_best < FLT_MAX)
+    {
+        outside = true;
+        intersectionPoint = multiplyMV(m.transform, glm::vec4(tempIntersection, 1.0f));
+        return glm::length(r.origin - intersectionPoint);
+    }
+    return -1;
 }

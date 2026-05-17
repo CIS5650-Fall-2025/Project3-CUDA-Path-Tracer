@@ -1,0 +1,42 @@
+{
+    "version": 10,
+    "configurePresets": [
+        {
+            "name": "default_configure",
+            "displayName": "Default Configuration",
+            "hidden": true
+        },
+        {
+            "name": "windows_configure",
+            "inherits": "default_configure",
+            "displayName": "Windows Default Configuration",
+            "binaryDir": "build",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "windows_build",
+            "configurePreset": "windows_configure"
+        }
+    ],
+    "workflowPresets": [
+        {
+            "name": "windows_workflow",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "windows_configure"
+                },
+                {
+                    "type": "build",
+                    "name": "windows_build"
+                }
+            ]
+        }
+    ]
+}

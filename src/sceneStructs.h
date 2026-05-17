@@ -9,16 +9,22 @@
 
 #define BACKGROUND_COLOR (glm::vec3(0.0f))
 
-enum GeomType
-{
-    SPHERE,
-    CUBE
-};
+enum GeomType { SPHERE, CUBE, MESH };
 
 struct Ray
 {
     glm::vec3 origin;
     glm::vec3 direction;
+};
+
+struct Mesh
+{
+    glm::vec3* points;     // vertex positions
+    glm::vec3* normals;    // vertex normals
+    glm::ivec3* triVerts;  // stores vertex indices of each triangle
+
+    int vertexCount;       // number of vertices in mesh
+    int triCount;          // number of triangles in mesh
 };
 
 struct Geom
@@ -31,25 +37,32 @@ struct Geom
     glm::mat4 transform;
     glm::mat4 inverseTransform;
     glm::mat4 invTranspose;
+
+    Mesh mesh;
 };
 
 struct Material
 {
     glm::vec3 color;
+
     struct
     {
         float exponent;
         glm::vec3 color;
     } specular;
+
     float hasReflective;
     float hasRefractive;
     float indexOfRefraction;
     float emittance;
+
+    bool isReflective;  // simple bool for now
 };
 
 struct Camera
 {
     glm::ivec2 resolution;
+    glm::vec2 invResolution;
     glm::vec3 position;
     glm::vec3 lookAt;
     glm::vec3 view;
@@ -81,7 +94,7 @@ struct PathSegment
 // 2) BSDF evaluation: generate a new ray
 struct ShadeableIntersection
 {
-  float t;
-  glm::vec3 surfaceNormal;
-  int materialId;
+    float t;
+    glm::vec3 surfaceNormal;
+    int materialId;
 };
