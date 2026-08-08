@@ -6,6 +6,9 @@
 #include <glm/gtx/intersect.hpp>
 
 
+
+
+
 /**
  * Handy-dandy hash function that provides seeds for random number generation.
  */
@@ -27,7 +30,8 @@ __host__ __device__ inline unsigned int utilhash(unsigned int a)
  */
 __host__ __device__ inline glm::vec3 getPointOnRay(Ray r, float t)
 {
-    return r.origin + (t - .0001f) * glm::normalize(r.direction);
+    //return r.origin + (t - .0001f) * glm::normalize(r.direction);
+    return r.origin + (t) * glm::normalize(r.direction);
 }
 
 /**
@@ -71,3 +75,26 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
+
+__host__ __device__ float triangleIntersectionTest(
+    const Geom& mesh, const Triangle& tri,
+    const glm::vec3* vertPos, const glm::vec3* vertNorm,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal);
+
+__host__ __device__ float triangleIntersectionTestPretransformed(
+    const Triangle& tri,
+    const glm::vec3* vertPos, const glm::vec3* vertNorm,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal);
+
+
+__host__ __device__ float intersectBVH(const Ray& ray, const BVHNode* bvhNode, const unsigned int nodeIdx,
+    const Triangle* tris, const unsigned int* triIdx,
+    const glm::vec3* vertPos, const glm::vec3* vertNorm, glm::vec3& intersectionPoint, glm::vec3& normal,
+    int& triIndex);
+
+__host__ __device__ bool intersectAABB(const Ray& r, const glm::vec3 bmin, const glm::vec3 bmax, float t);
