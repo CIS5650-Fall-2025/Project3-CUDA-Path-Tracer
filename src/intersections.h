@@ -2,23 +2,10 @@
 
 #include "sceneStructs.h"
 
+#include "utilities.h"
 #include <glm/glm.hpp>
 #include <glm/gtx/intersect.hpp>
 
-
-/**
- * Handy-dandy hash function that provides seeds for random number generation.
- */
-__host__ __device__ inline unsigned int utilhash(unsigned int a)
-{
-    a = (a + 0x7ed55d16) + (a << 12);
-    a = (a ^ 0xc761c23c) ^ (a >> 19);
-    a = (a + 0x165667b1) + (a << 5);
-    a = (a + 0xd3a2646c) ^ (a << 9);
-    a = (a + 0xfd7046c5) + (a << 3);
-    a = (a ^ 0xb55a4f09) ^ (a >> 16);
-    return a;
-}
 
 // CHECKITOUT
 /**
@@ -71,3 +58,19 @@ __host__ __device__ float sphereIntersectionTest(
     glm::vec3& intersectionPoint,
     glm::vec3& normal,
     bool& outside);
+
+/**
+ * Test intersection between a ray and a triangle with per-vertex data.
+ * Outputs barycentric coordinates for interpolation of normals/UVs.
+ *
+ * @param baryU, baryV  Output barycentric coordinates (w = 1 - baryU - baryV)
+ */
+__host__ __device__ float triangleIntersectionTest(
+    glm::vec3 v0, glm::vec3 v1, glm::vec3 v2,
+    Geom triangle,
+    Ray r,
+    glm::vec3& intersectionPoint,
+    glm::vec3& normal,
+    bool& outside,
+    float& baryU,
+    float& baryV);

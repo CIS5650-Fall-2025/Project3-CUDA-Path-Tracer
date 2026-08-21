@@ -23,6 +23,12 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <commdlg.h>
+#endif
 
 static std::string startTimeString;
 
@@ -30,8 +36,9 @@ static std::string startTimeString;
 static bool leftMousePressed = false;
 static bool rightMousePressed = false;
 static bool middleMousePressed = false;
-static double lastX;
-static double lastY;
+static double lastX = 0.0;
+static double lastY = 0.0;
+static bool firstMouse = true;
 
 static bool camchanged = true;
 static float dtheta = 0, dphi = 0;
@@ -53,17 +60,50 @@ GLuint positionLocation = 0;
 GLuint texcoordsLocation = 1;
 GLuint pbo;
 GLuint displayImage;
+std::vector<uchar4> hostDisplayBuffer;
 
 GLFWwindow* window;
 GuiDataContainer* imguiData = NULL;
 ImGuiIO* io = nullptr;
-bool mouseOverImGuiWinow = false;
+static bool mouseOverImGuiWinow = false;
+
+// Pending file loads (set by ImGui, processed in runCuda)
+static std::string pendingEnvMapPath = "";
+static std::string pendingModelPath = "";
+
+#ifdef _WIN32
+static std::string openFileDialog(const char* filter, const char* title) {
+    char filename[MAX_PATH] = { 0 };
+    OPENFILENAMEA ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = NULL;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = filename;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = title;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameA(&ofn)) {
+        return std::string(filename);
+    }
+    return "";
+}
+#endif
+
+cudaEvent_t start_event, stop_event;
+float elapsed_ms = 0.0f;
+double total_time_s = 0.0;
+long long total_iterations = 0;
 
 // Forward declarations for window loop and interactivity
 void runCuda();
 void keyCallback(GLFWwindow *window, int key, int scancode, int action, int mods);
 void mousePositionCallback(GLFWwindow* window, double xpos, double ypos);
 void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods);
+
+void framebufferSizeCallback(GLFWwindow*, int framebufferWidth, int framebufferHeight)
+{
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+}
 
 std::string currentTimeString()
 {
@@ -141,9 +181,6 @@ void deletePBO(GLuint* pbo)
 {
     if (pbo)
     {
-        // unregister this buffer object with CUDA
-        cudaGLUnregisterBufferObject(*pbo);
-
         glBindBuffer(GL_ARRAY_BUFFER, *pbo);
         glDeleteBuffers(1, pbo);
 
@@ -171,7 +208,13 @@ void cleanupCuda()
 
 void initCuda()
 {
-    cudaGLSetGLDevice(0);
+    cudaError_t deviceResult = cudaSetDevice(0);
+    if (deviceResult != cudaSuccess)
+    {
+        fprintf(stderr, "Failed to select CUDA device 0: %s\n",
+            cudaGetErrorString(deviceResult));
+        exit(EXIT_FAILURE);
+    }
 
     // Clean up on program exit
     atexit(cleanupCuda);
@@ -192,7 +235,7 @@ void initPBO()
 
     // Allocate data for the buffer. 4-channel 8-bit image
     glBufferData(GL_PIXEL_UNPACK_BUFFER, size_tex_data, NULL, GL_DYNAMIC_COPY);
-    cudaGLRegisterBufferObject(pbo);
+    hostDisplayBuffer.resize(num_texels);
 }
 
 void errorCallback(int error, const char* description)
@@ -216,17 +259,29 @@ bool init()
         return false;
     }
     glfwMakeContextCurrent(window);
+    glfwSetFramebufferSizeCallback(window, framebufferSizeCallback);
     glfwSetKeyCallback(window, keyCallback);
     glfwSetCursorPosCallback(window, mousePositionCallback);
     glfwSetMouseButtonCallback(window, mouseButtonCallback);
 
     // Set up GL context
     glewExperimental = GL_TRUE;
-    if (glewInit() != GLEW_OK)
+    GLenum glewResult = glewInit();
+    const GLubyte* glVersion = glGetString(GL_VERSION);
+    if (glewResult != GLEW_OK)
     {
-        return false;
+        fprintf(stderr, "GLEW initialization warning: %s\n",
+            reinterpret_cast<const char*>(glewGetErrorString(glewResult)));
+        if (!glVersion)
+        {
+            return false;
+        }
     }
-    printf("Opengl Version:%s\n", glGetString(GL_VERSION));
+    printf("OpenGL Version: %s\n", glVersion);
+    int framebufferWidth = 0;
+    int framebufferHeight = 0;
+    glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
     //Set up ImGui
 
     IMGUI_CHECKVERSION();
@@ -286,6 +341,59 @@ void RenderImGui()
     //ImGui::Text("counter = %d", counter);
     ImGui::Text("Traced Depth %d", imguiData->TracedDepth);
     ImGui::Text("Application average %.3f ms/frame (%.1f FPS)", 1000.0f / ImGui::GetIO().Framerate, ImGui::GetIO().Framerate);
+    ImGui::Text("Camera Pos: %.2f, %.2f, %.2f", imguiData->CamPos.x, imguiData->CamPos.y, imguiData->CamPos.z);
+    
+    ImGui::Separator(); // Add a dividing line
+    ImGui::Text("GPU Render Time: %.3f ms/iteration", elapsed_ms);
+    if (total_time_s > 0) {
+        ImGui::Text("Average Throughput: %.2f iterations/sec", total_iterations / total_time_s);
+    }
+    ImGui::Separator();
+
+#if ENABLE_DENOISER
+    ImGui::Checkbox("Denoiser (OptiX AI)", &guiData->denoiserEnabled);
+#endif
+
+#if ENABLE_NRC
+    if (ImGui::Checkbox("Neural Radiance Cache", &guiData->nrcEnabled)) {
+        camchanged = true;
+    }
+    if (guiData->nrcEnabled) {
+        ImGui::SliderFloat("NRC Train Fraction", &guiData->nrcTrainFraction, 0.0f, 1.0f);
+    }
+#endif
+
+#if ENABLE_RESTIR_DI
+    if (ImGui::Checkbox("ReSTIR Direct Illumination", &guiData->restirEnabled)) {
+        camchanged = true;
+    }
+    if (guiData->restirEnabled) {
+        if (ImGui::SliderInt("M Initial Candidates", &guiData->restirM, 1, 32)) camchanged = true;
+        if (ImGui::SliderInt("Spatial Taps", &guiData->restirSpatialTaps, 0, 10)) camchanged = true;
+    }
+#endif
+
+    ImGui::Separator();
+    ImGui::Text("File Loading");
+#ifdef _WIN32
+    if (ImGui::Button("Load Skybox (.hdr/.exr)")) {
+        std::string path = openFileDialog(
+            "HDR/EXR Files\0*.hdr;*.exr\0All Files\0*.*\0",
+            "Select HDRI Environment Map");
+        if (!path.empty()) {
+            pendingEnvMapPath = path;
+        }
+    }
+    if (ImGui::Button("Load Model (.gltf/.glb)")) {
+        std::string path = openFileDialog(
+            "glTF Files\0*.gltf;*.glb\0All Files\0*.*\0",
+            "Select 3D Model");
+        if (!path.empty()) {
+            pendingModelPath = path;
+        }
+    }
+#endif
+
     ImGui::End();
 
 
@@ -305,9 +413,51 @@ void mainLoop()
     {
         glfwPollEvents();
 
+        if (!MouseOverImGuiWindow()) {
+            float speed = 0.25f;
+            if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS) {
+                speed *= 4.0f; // Move 4x faster when holding Shift
+            }
+            
+            Camera& cam = scene->state.camera;
+            
+            // Use the true 3D view direction (includes vertical component)
+            glm::vec3 forward = glm::normalize(cam.view);
+            
+            // Right stays horizontal to avoid drifting vertically when strafing
+            glm::vec3 right = cam.right;
+            right.y = 0.0f;
+            if (glm::length(right) > 0.0f) right = glm::normalize(right);
+
+            if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
+                cam.lookAt += forward * speed;  // move toward view direction
+                camchanged = true;
+            }
+            if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) {
+                cam.lookAt -= forward * speed;  // move away from view direction
+                camchanged = true;
+            }
+            if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) {
+                cam.lookAt -= right * speed;
+                camchanged = true;
+            }
+            if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) {
+                cam.lookAt += right * speed;
+                camchanged = true;
+            }
+            if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) {
+                cam.lookAt.y += speed;
+                camchanged = true;
+            }
+            if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) {
+                cam.lookAt.y -= speed;
+                camchanged = true;
+            }
+        }
+
         runCuda();
 
-        std::string title = "CIS565 Path Tracer | " + utilityCore::convertIntToString(iteration) + " Iterations";
+        std::string title = "CIS5650 Path Tracer | Wavefront | " + utilityCore::convertIntToString(iteration) + " Iterations";
         glfwSetWindowTitle(window, title.c_str());
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
         glBindTexture(GL_TEXTURE_2D, displayImage);
@@ -325,6 +475,10 @@ void mainLoop()
 
         glfwSwapBuffers(window);
     }
+
+    cudaEventDestroy(start_event);
+    cudaEventDestroy(stop_event);
+
 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
@@ -380,7 +534,14 @@ int main(int argc, char** argv)
     zoom = glm::length(cam.position - ogLookAt);
 
     // Initialize CUDA and GL components
-    init();
+    if (!init())
+    {
+        fprintf(stderr, "Failed to initialize the OpenGL/ImGui window\n");
+        return EXIT_FAILURE;
+    }
+
+    cudaEventCreate(&start_event);
+    cudaEventCreate(&stop_event);
 
     // Initialize ImGui Data
     InitImguiData(guiData);
@@ -395,6 +556,9 @@ int main(int argc, char** argv)
 void saveImage()
 {
     float samples = iteration;
+#if ENABLE_SPECTRAL_RENDERING
+    samples *= SPECTRAL_N;
+#endif
     // output image file
     Image img(width, height);
 
@@ -423,6 +587,10 @@ void runCuda()
     if (camchanged)
     {
         iteration = 0;
+
+        total_time_s = 0.0;
+        total_iterations = 0;
+
         Camera& cam = renderState->camera;
         cameraPosition.x = zoom * sin(phi) * sin(theta);
         cameraPosition.y = zoom * cos(theta);
@@ -430,9 +598,9 @@ void runCuda()
 
         cam.view = -glm::normalize(cameraPosition);
         glm::vec3 v = cam.view;
-        glm::vec3 u = glm::vec3(0, 1, 0);//glm::normalize(cam.up);
-        glm::vec3 r = glm::cross(v, u);
-        cam.up = glm::cross(r, v);
+        glm::vec3 u = glm::vec3(0, 1, 0); // world up
+        glm::vec3 r = glm::normalize(glm::cross(v, u));
+        cam.up = glm::normalize(glm::cross(r, v));
         cam.right = r;
 
         cam.position = cameraPosition;
@@ -450,21 +618,77 @@ void runCuda()
         pathtraceInit(scene);
     }
 
+    // Process pending file loads
+    if (!pendingEnvMapPath.empty()) {
+        std::string path = pendingEnvMapPath;
+        pendingEnvMapPath = "";
+        if (scene->loadEnvironmentMap(path)) {
+            pathtraceReloadEnvMap(scene->envMap);
+            iteration = 0;  // reset to re-render
+        }
+    }
+    if (!pendingModelPath.empty()) {
+        std::string path = pendingModelPath;
+        pendingModelPath = "";
+        // Save env map state before scene reload
+        EnvironmentMap savedEnvMap = scene->envMap;
+        delete scene;
+        scene = new Scene(path);
+        scene->envMap = savedEnvMap;
+        renderState = &scene->state;
+        pathtraceReloadScene(scene);
+        iteration = 0;
+        camchanged = true;
+    }
+
     if (iteration < renderState->iterations)
     {
-        uchar4* pbo_dptr = NULL;
+        cudaEventRecord(start_event, 0);
+
         iteration++;
-        cudaGLMapBufferObject((void**)&pbo_dptr, pbo);
 
         // execute the kernel
         int frame = 0;
-        pathtrace(pbo_dptr, frame, iteration);
+        pathtrace(nullptr, frame, iteration, guiData);
 
+
+        cudaEventRecord(stop_event, 0);
         // unmap buffer object
-        cudaGLUnmapBufferObject(pbo);
+        const float divisor = static_cast<float>(iteration * SPECTRAL_N);
+        for (size_t i = 0; i < hostDisplayBuffer.size(); ++i)
+        {
+            glm::vec3 linear = renderState->image[i] / divisor;
+            auto toSrgbByte = [](float value) -> unsigned char {
+                value = glm::max(value, 0.0f);
+                float srgb = value <= 0.0031308f
+                    ? 12.92f * value
+                    : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
+                return static_cast<unsigned char>(glm::clamp(
+                    static_cast<int>(srgb * 255.0f + 0.5f), 0, 255));
+            };
+            hostDisplayBuffer[i] = make_uchar4(
+                toSrgbByte(linear.x), toSrgbByte(linear.y),
+                toSrgbByte(linear.z), 0);
+        }
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+        glBufferSubData(GL_PIXEL_UNPACK_BUFFER, 0,
+            hostDisplayBuffer.size() * sizeof(uchar4), hostDisplayBuffer.data());
+        cudaEventSynchronize(stop_event);
+        cudaEventElapsedTime(&elapsed_ms, start_event, stop_event);
+        total_time_s += elapsed_ms / 1000.0;
+        total_iterations++;
+        if (iteration % 10 == 0)
+        {
+            printf("Iteration %d: %.3f ms (average %.2f iterations/sec)\n",
+                iteration, elapsed_ms,
+                total_time_s > 0.0 ? total_iterations / total_time_s : 0.0);
+        }
     }
     else
     {
+        std::cout << "Maximum iterations reached. Average throughput is " << total_iterations / total_time_s << " iterations/sec"  << std::endl;
+
+
         saveImage();
         pathtraceFree();
         cudaDeviceReset();
@@ -486,7 +710,7 @@ void keyCallback(GLFWwindow* window, int key, int scancode, int action, int mods
                 saveImage();
                 glfwSetWindowShouldClose(window, GL_TRUE);
                 break;
-            case GLFW_KEY_S:
+            case GLFW_KEY_P:  // P = Print/save (S is now used for backward movement)
                 saveImage();
                 break;
             case GLFW_KEY_SPACE:
@@ -503,19 +727,39 @@ void mouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 {
     if (MouseOverImGuiWindow())
     {
+        // Clear all pressed states so drags don't bleed into the viewport
+        leftMousePressed = false;
+        rightMousePressed = false;
+        middleMousePressed = false;
         return;
     }
 
-    leftMousePressed = (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS);
-    rightMousePressed = (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS);
-    middleMousePressed = (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_PRESS);
+    // Track each button independently — don't let one button's event reset another
+    if (button == GLFW_MOUSE_BUTTON_LEFT)
+        leftMousePressed = (action == GLFW_PRESS);
+    if (button == GLFW_MOUSE_BUTTON_RIGHT)
+        rightMousePressed = (action == GLFW_PRESS);
+    if (button == GLFW_MOUSE_BUTTON_MIDDLE)
+        middleMousePressed = (action == GLFW_PRESS);
+
+    // On any fresh press, capture current cursor position so the first drag
+    // delta is zero (avoids a snap-jump from a stale lastX/lastY).
+    if (action == GLFW_PRESS) {
+        glfwGetCursorPos(window, &lastX, &lastY);
+    }
 }
 
 void mousePositionCallback(GLFWwindow* window, double xpos, double ypos)
 {
-    if (xpos == lastX || ypos == lastY)
+    if (firstMouse) {
+        lastX = xpos;
+        lastY = ypos;
+        firstMouse = false;
+    }
+
+    if (xpos == lastX && ypos == lastY)
     {
-        return; // otherwise, clicking back into window causes re-start
+        return; // skip if cursor truly hasn't moved
     }
 
     if (leftMousePressed)

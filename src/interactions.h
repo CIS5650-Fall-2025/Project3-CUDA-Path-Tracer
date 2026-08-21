@@ -1,10 +1,11 @@
 #pragma once
 
 #include "sceneStructs.h"
+#include "nrc.h"
 
 #include <glm/glm.hpp>
-
 #include <thrust/random.h>
+#include <curand_kernel.h>
 
 // CHECKITOUT
 /**
@@ -46,3 +47,157 @@ __host__ __device__ void scatterRay(
     glm::vec3 normal,
     const Material& m,
     thrust::default_random_engine& rng);
+
+
+__global__ void kernShadeMiss(
+    int num_hit,
+    MissWorkItem* queue,
+    PathSegment* paths,
+    glm::vec3* dev_img,
+    glm::vec3* dev_albedo, glm::vec3* dev_normal, int depth,
+    cudaTextureObject_t envMap, bool hasEnvMap,
+    const float* envCDF_marginal, const float* envCDF_conditional,
+    int envW, int envH);
+
+__global__ void kernShadeHitLight(
+    int num_hit,
+    HitLightWorkItem* queue,
+    PathSegment* paths,
+    Material* materials,
+    glm::vec3* dev_img,
+    Geom* geoms,
+    glm::vec3* positions,
+    int* light_indices,
+    int num_lights,
+    glm::vec3* dev_albedo, glm::vec3* dev_normal, int depth);
+
+__global__ void kernShadeLambertian(
+    int num_hit, 
+    LambertianHitWorkItem* queue, 
+    PathSegment* paths, 
+    Material* materials,
+    curandState* rand_states,
+    glm::vec3* dev_img,
+    Geom* geoms,
+    int geoms_size,
+    glm::vec3* positions,
+    int* light_indices,
+    int num_lights,
+    cudaTextureObject_t* textureObjects,
+    int numTextures,
+    glm::vec3* dev_albedo, glm::vec3* dev_normal, int depth,
+#if ENABLE_NRC
+    NRCQueryWorkItem* nrc_queries = nullptr,
+    int* nrc_query_counter = nullptr,
+    float nrc_train_fraction = 0.0f,
+    int* nrc_train_sample_counter = nullptr,
+    NRCTrainingSample* nrc_train_samples = nullptr,
+#endif
+    int traceDepth = 8);
+
+__global__ void kernShadeSpecular(
+    int num_hit,
+    SpecularHitWorkItem* queue,
+    PathSegment* paths,
+    Material* materials,
+    glm::vec3* dev_albedo, glm::vec3* dev_normal, int depth);
+
+__global__ void kernShadeGlass(
+    int num_hit,
+    GlassHitWorkItem* queue,
+    PathSegment* paths,
+    Material* materials,
+    curandState* rand_states,
+    glm::vec3* dev_albedo, glm::vec3* dev_normal, int depth);
+
+__global__ void kernShadeDisneyGGX(
+    int num_hit,
+    DisneyGGXHitWorkItem* queue,
+    PathSegment* paths,
+    Material* materials,
+    curandState* rand_states,
+    glm::vec3* dev_img,
+    Geom* geoms,
+    int geoms_size,
+    glm::vec3* positions,
+    int* light_indices,
+    int num_lights,
+    cudaTextureObject_t* textureObjects,
+    int numTextures,
+    glm::vec3* dev_albedo, glm::vec3* dev_normal, int depth,
+#if ENABLE_NRC
+    NRCQueryWorkItem* nrc_queries = nullptr,
+    int* nrc_query_counter = nullptr,
+    float nrc_train_fraction = 0.0f,
+    int* nrc_train_sample_counter = nullptr,
+    NRCTrainingSample* nrc_train_samples = nullptr,
+#endif
+    int traceDepth = 8);
+
+#if ENABLE_RESTIR_DI
+
+struct RestirReservoir;
+
+__global__ void kernReSTIRGenerateInitial(
+    int num_hit,
+    LambertianHitWorkItem* lambertian_queue,
+    PathSegment* paths,
+    Material* materials,
+    Geom* geoms,
+    int geoms_size,
+    glm::vec3* positions,
+    int* light_indices,
+    int num_lights,
+    RestirReservoir* reservoirs,
+    curandState* rand_states,
+    int M_initial,
+    int iter);
+
+__global__ void kernReSTIRGenerateInitialDisney(
+    int num_hit,
+    DisneyGGXHitWorkItem* disney_queue,
+    PathSegment* paths,
+    Material* materials,
+    Geom* geoms,
+    int geoms_size,
+    glm::vec3* positions,
+    int* light_indices,
+    int num_lights,
+    RestirReservoir* reservoirs,
+    curandState* rand_states,
+    int M_initial,
+    int iter);
+
+__global__ void kernReSTIRSpatialReuse(
+    int num_pixels,
+    int screen_width,
+    int screen_height,
+    RestirReservoir* current_reservoirs,
+    RestirReservoir* prev_reservoirs,
+    curandState* rand_states,
+    int spatial_taps,
+    float spatial_radius);
+
+__global__ void kernPrepareReSTIRShadowRays(
+    int num_hit,
+    LambertianHitWorkItem* queue,
+    PathSegment* paths,
+    RestirReservoir* reservoirs,
+    Geom* geoms,
+    Material* materials,
+    ShadowRayRequest* shadowRays,
+    int numNonTriGeoms,
+    Geom* nonTriGeoms);
+
+__global__ void kernPrepareReSTIRShadowRaysDisney(
+    int num_hit,
+    DisneyGGXHitWorkItem* queue,
+    PathSegment* paths,
+    RestirReservoir* reservoirs,
+    Geom* geoms,
+    Material* materials,
+    ShadowRayRequest* shadowRays,
+    int numNonTriGeoms,
+    Geom* nonTriGeoms);
+
+#endif
